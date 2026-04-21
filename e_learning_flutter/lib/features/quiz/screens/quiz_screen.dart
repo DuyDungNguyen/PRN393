@@ -645,6 +645,8 @@ class _QuizScreenState extends State<QuizScreen> {
       setState(() => _submitting = true);
       try {
         final summary = await _studyApiService.submitQuiz(attempt.attemptId);
+        StudySyncService.instance.notifyStudySessionFinished();
+
         if (!mounted) {
           return;
         }

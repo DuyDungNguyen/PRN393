@@ -80,7 +80,10 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     if (success) {
-      Navigator.pushReplacementNamed(context, AppRoutes.home);
+      final destination = authProvider.isAdmin
+          ? AppRoutes.admin
+          : AppRoutes.home;
+      Navigator.pushReplacementNamed(context, destination);
       return;
     }
 

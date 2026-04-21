@@ -8,20 +8,93 @@ class StudyApiService {
   final ApiClient _apiClient;
 
   Future<HomeOverviewData> fetchHomeOverview() async {
-    final currentUser = await getCurrentUser();
+    CurrentUserData currentUser;
+    bool isGuest = false;
+    try {
+      currentUser = await getCurrentUser();
+    } catch (_) {
+      isGuest = true;
+      currentUser = const CurrentUserData(
+        userId: '',
+        userName: 'Khách',
+        email: '',
+        roles: [],
+        fullName: 'Khách',
+        avatarUrl: null,
+        targetDailyWords: 10,
+        isActive: true,
+      );
+    }
+
+    if (isGuest) {
+      return HomeOverviewData(
+        currentUser: currentUser,
+        dashboard: const DashboardData.empty(targetDailyWords: 10),
+        progressSummary: const ProgressSummaryData.empty(),
+        topics: await _getTopicsOrFallback(),
+      );
+    }
+
     final dashboardFuture = _getDashboardOrFallback(
       currentUser.targetDailyWords,
     );
     final progressSummaryFuture = _getProgressSummaryOrFallback();
     final topicsFuture = _getTopicsOrFallback();
+    final historyFuture = getStudyHistory().catchError((_) => <StudyHistoryItemData>[]);
+
+    final dashboard = await dashboardFuture;
+    final history = await historyFuture;
+
+    // Enrich dashboard with calculated stats if needed
+    final enrichedDashboard = _enrichDashboard(dashboard, history);
 
     return HomeOverviewData(
       currentUser: currentUser,
-      dashboard: await dashboardFuture,
+      dashboard: enrichedDashboard,
       progressSummary: await progressSummaryFuture,
       topics: await topicsFuture,
     );
   }
+
+  DashboardData _enrichDashboard(DashboardData dash, List<StudyHistoryItemData> history) {
+    if (history.isEmpty) return dash;
+
+    final uniqueDays = history.map((e) => 
+      DateTime(e.startedAt.year, e.startedAt.month, e.startedAt.day)
+    ).toSet();
+
+    final totalDays = uniqueDays.length;
+    
+    // Calculate streak
+    int streak = 0;
+    if (uniqueDays.isNotEmpty) {
+      final sortedDays = uniqueDays.toList()..sort((a, b) => b.compareTo(a));
+      DateTime current = DateTime.now();
+      current = DateTime(current.year, current.month, current.day);
+      
+      // If didn't study today, check if studied yesterday to continue streak
+      if (!uniqueDays.contains(current)) {
+        current = current.subtract(const Duration(days: 1));
+      }
+
+      for (final day in sortedDays) {
+        if (day == current) {
+          streak++;
+          current = current.subtract(const Duration(days: 1));
+        } else if (day.isAfter(current)) {
+          continue;
+        } else {
+          break;
+        }
+      }
+    }
+
+    return dash.copyWith(
+      totalStudyDays: dash.totalStudyDays > 0 ? dash.totalStudyDays : totalDays,
+      streakCount: dash.streakCount > 0 ? dash.streakCount : streak,
+    );
+  }
+
 
   Future<List<TopicSummaryData>> getTopics({bool includeStats = false}) async {
     final response = await _apiClient.get('/vocabulary-topics', auth: false);

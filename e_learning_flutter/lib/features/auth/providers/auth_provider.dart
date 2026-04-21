@@ -8,20 +8,45 @@ import '../../../core/models/api_models.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/storage/app_prefs.dart';
 
+/// Decode a JWT and return its payload as a Map, or null on failure.
+Map<String, dynamic>? _decodeJwtPayload(String jwt) {
+  try {
+    final parts = jwt.split('.');
+    if (parts.length != 3) return null;
+    // Base64Url → Base64 padding
+    var payload = parts[1].replaceAll('-', '+').replaceAll('_', '/');
+    while (payload.length % 4 != 0) {
+      payload += '=';
+    }
+    final decoded = utf8.decode(base64Decode(payload));
+    final data = jsonDecode(decoded);
+    if (data is Map<String, dynamic>) return data;
+  } catch (_) {}
+  return null;
+}
+
 class AuthProvider extends ChangeNotifier {
   bool isLoading = false;
   String? token;
   String? errorMessage;
 
+  /// Role extracted from the JWT, e.g. "Admin", "User".
+  String? userRole;
+
   bool get isLoggedIn => token?.isNotEmpty ?? false;
+
+  bool get isAdmin =>
+      userRole?.toLowerCase() == 'admin';
 
   Future<void> loadToken() async {
     token = await AppPrefs.getToken();
+    _parseRole();
     notifyListeners();
   }
 
   Future<bool> restoreSession() async {
     token = await AppPrefs.getToken();
+    _parseRole();
     notifyListeners();
 
     if (!isLoggedIn) {
@@ -40,6 +65,25 @@ class AuthProvider extends ChangeNotifier {
     } catch (_) {
       return true;
     }
+  }
+
+  /// Parse the role claim from the current [token].
+  void _parseRole() {
+    if (token == null || token!.isEmpty) {
+      userRole = null;
+      return;
+    }
+    final payload = _decodeJwtPayload(token!);
+    if (payload == null) {
+      userRole = null;
+      return;
+    }
+    // Common JWT role claim keys
+    userRole =
+        payload['role']?.toString() ??
+        payload['Role']?.toString() ??
+        payload['http://schemas.microsoft.com/ws/2008/06/identity/claims/role']
+            ?.toString();
   }
 
   Future<bool> login({
@@ -91,6 +135,7 @@ class AuthProvider extends ChangeNotifier {
 
         token = receivedToken;
         await AppPrefs.saveToken(token!);
+        _parseRole();
         return true;
       }
 
@@ -152,6 +197,7 @@ class AuthProvider extends ChangeNotifier {
 
   Future<void> logout() async {
     token = null;
+    userRole = null;
     errorMessage = null;
     await AppPrefs.clearToken();
     notifyListeners();

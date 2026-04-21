@@ -9,6 +9,7 @@ import '../../../core/models/api_models.dart';
 import '../../../core/services/study_api_service.dart';
 import '../../../core/services/study_sync_service.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../../core/widgets/app_bottom_nav.dart';
 
 // ── Design tokens ──────────────────────────────────────────────────────────────
 const _qBlue   = Color(0xFF4255FF);
@@ -65,24 +66,48 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
+  void _handleSyncEvent() {
+    final ev = _studySyncService.events.value;
+    final d  = _homeData;
+    if (!mounted || d == null) return;
+
+    if (ev.type == StudySyncEventType.favoriteChanged) {
+      setState(() {
+        _homeData = d.copyWith(
+          dashboard: d.dashboard.copyWith(
+            favoriteWordCount: (d.dashboard.favoriteWordCount + ev.favoriteDelta).clamp(0, 999999),
+          ),
+        );
+      });
+    } else if (ev.type == StudySyncEventType.profileUpdated && ev.user != null) {
+      setState(() {
+        _homeData = d.copyWith(currentUser: ev.user!);
+      });
+    } else if (ev.type == StudySyncEventType.studySessionFinished) {
+      final future = _studyApiService.fetchHomeOverview();
+      setState(() => _homeFuture = future);
+    }
+  }
+
   // ── Build ──────────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: _qBg,
+      bottomNavigationBar: const AppBottomNav(activeIndex: 0),
       body: FutureBuilder<HomeOverviewData>(
         future: _homeFuture,
         builder: (context, snap) {
-          if (snap.connectionState != ConnectionState.done) {
+          if (snap.connectionState != ConnectionState.done && _homeData == null) {
             return const Center(
               child: CircularProgressIndicator(color: _qBlue),
             );
           }
-          if (snap.hasError || !snap.hasData) {
+          if (snap.hasError && _homeData == null) {
             return _buildErrorState(snap.error);
           }
 
-          final data = snap.data!;
+          final data = snap.data ?? _homeData!;
           _homeData = data;
 
           return RefreshIndicator(
@@ -146,6 +171,69 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // ── Header ─────────────────────────────────────────────────────────────────
   Widget _buildHeader(CurrentUserData user) {
+    final isLoggedIn = context.read<AuthProvider>().isLoggedIn;
+
+    if (!isLoggedIn) {
+      return Container(
+        color: Colors.white,
+        padding: EdgeInsets.only(
+          top: MediaQuery.of(context).padding.top + 12,
+          left: 20,
+          right: 20,
+          bottom: 16,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Chào mừng đến với E-Learning 👋',
+                    style: TextStyle(fontSize: 12, color: _qGray),
+                  ),
+                  const SizedBox(height: 2),
+                  const Text(
+                    'Bắt đầu học ngay!',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w900,
+                      color: _qDark,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Row(
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.pushNamed(context, AppRoutes.login),
+                  style: TextButton.styleFrom(
+                    foregroundColor: _qBlue,
+                    textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  child: const Text('Đăng nhập'),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  onPressed: () => Navigator.pushNamed(context, AppRoutes.register),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _qBlue,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const Text('Đăng ký', style: TextStyle(fontWeight: FontWeight.w800)),
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+    }
+
     final name = user.fullName?.trim().isNotEmpty == true
         ? user.fullName!.trim()
         : user.userName;
@@ -352,9 +440,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // ── Streak banner ──────────────────────────────────────────────────────────
   Widget _buildStreakBanner(DashboardData dashboard) {
-    const days = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
-    // Chuỗi ngày dựa trên weekday hiện tại
-    final streakDays = DateTime.now().weekday; // 1=Mon … 7=Sun
+    final now = DateTime.now();
+    final days = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+    final streakDays = dashboard.streakCount;
 
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
@@ -376,26 +464,25 @@ class _HomeScreenState extends State<HomeScreen> {
                     borderRadius: BorderRadius.circular(14),
                   ),
                   alignment: Alignment.center,
-                  child: const Text('🔥',
-                      style: TextStyle(fontSize: 26)),
+                  child: const Text('🔥', style: TextStyle(fontSize: 26)),
                 ),
                 const SizedBox(width: 14),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Chuỗi ngày học!',
-                        style: TextStyle(
+                        streakDays > 0 ? '$streakDays ngày liên tiếp!' : 'Bắt đầu chuỗi học!',
+                        style: const TextStyle(
                           color: Colors.white,
                           fontSize: 15,
                           fontWeight: FontWeight.w900,
                         ),
                       ),
-                      SizedBox(height: 2),
+                      const SizedBox(height: 2),
                       Text(
-                        'Học hôm nay để không mất chuỗi nhé',
-                        style: TextStyle(
+                        streakDays > 0 ? 'Tuyệt vời! Hãy duy trì phong độ nhé' : 'Học hôm nay để bắt đầu chuỗi lửa nhé',
+                        style: const TextStyle(
                           color: Color(0x8CFFFFFF),
                           fontSize: 12,
                         ),
@@ -405,16 +492,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
                 GestureDetector(
                   onTap: () {
-                    final topics = _homeData?.topics ?? [];
-                    final id = topics.isNotEmpty
-                        ? topics.first.topicId
-                        : '1';
-                    Navigator.pushNamed(
-                        context, '/flashcard/$id');
+                    if (context.read<AuthProvider>().isLoggedIn) {
+                      final topics = _homeData?.topics ?? [];
+                      final id = topics.isNotEmpty ? topics.first.topicId : '1';
+                      Navigator.pushNamed(context, '/flashcard/$id');
+                    } else {
+                      Navigator.pushNamed(context, AppRoutes.login);
+                    }
                   },
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 10),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     decoration: BoxDecoration(
                       color: _qYellow,
                       borderRadius: BorderRadius.circular(12),
@@ -438,20 +525,20 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: days.asMap().entries.map((e) {
-                final i    = e.key;
-                final done = i < streakDays;
+                final i = e.key;
+                final isToday = (i + 1) == now.weekday;
+                final isPast = (i + 1) < now.weekday;
+                final done = (isToday || isPast) && streakDays > 0;
+
                 return Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: Column(
                     children: [
                       Container(
                         width: 28,
                         height: 28,
                         decoration: BoxDecoration(
-                          color: done
-                              ? _qYellow
-                              : Colors.white.withOpacity(0.08),
+                          color: done ? _qYellow : Colors.white.withOpacity(0.08),
                           shape: BoxShape.circle,
                         ),
                         alignment: Alignment.center,
@@ -459,9 +546,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           done ? '⚡' : '?',
                           style: TextStyle(
                             fontSize: done ? 13 : 10,
-                            color: done
-                                ? null
-                                : const Color(0xFF666666),
+                            color: done ? null : const Color(0xFF666666),
                           ),
                         ),
                       ),
@@ -471,9 +556,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         style: TextStyle(
                           fontSize: 9,
                           fontWeight: FontWeight.w600,
-                          color: done
-                              ? _qYellow
-                              : const Color(0xFF666666),
+                          color: done ? _qYellow : const Color(0xFF666666),
                         ),
                       ),
                     ],
@@ -486,6 +569,7 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
     );
   }
+
 
   // ── Daily goal ─────────────────────────────────────────────────────────────
   Widget _buildDailyGoal(DashboardData dashboard) {
@@ -730,7 +814,13 @@ class _HomeScreenState extends State<HomeScreen> {
     required VoidCallback onTap,
   }) {
     return GestureDetector(
-      onTap: onTap,
+      onTap: () {
+        if (context.read<AuthProvider>().isLoggedIn) {
+          onTap();
+        } else {
+          Navigator.pushNamed(context, AppRoutes.login);
+        }
+      },
       child: Container(
         padding: const EdgeInsets.symmetric(
             horizontal: 12, vertical: 12),
@@ -786,8 +876,13 @@ class _HomeScreenState extends State<HomeScreen> {
               final m = e.value;
               return Expanded(
                 child: GestureDetector(
-                  onTap: () => Navigator.pushNamed(
-                      context, '/${m.route}/$topicId'),
+                  onTap: () {
+                    if (context.read<AuthProvider>().isLoggedIn) {
+                      Navigator.pushNamed(context, '/${m.route}/$topicId');
+                    } else {
+                      Navigator.pushNamed(context, AppRoutes.login);
+                    }
+                  },
                   child: Container(
                     margin: EdgeInsets.only(
                         right: i < _studyModes.length - 1 ? 6 : 0),
@@ -882,8 +977,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 .toDouble();
 
             return GestureDetector(
-              onTap: () => Navigator.pushNamed(
-                  context, '/topics/${topic.topicId}'),
+              onTap: () {
+                if (context.read<AuthProvider>().isLoggedIn) {
+                  Navigator.pushNamed(context, '/topics/${topic.topicId}');
+                } else {
+                  Navigator.pushNamed(context, AppRoutes.login);
+                }
+              },
               child: Container(
                 margin: const EdgeInsets.only(bottom: 12),
                 decoration: BoxDecoration(
@@ -940,9 +1040,13 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                               // Play button
                               GestureDetector(
-                                onTap: () => Navigator.pushNamed(
-                                    context,
-                                    '/flashcard/${topic.topicId}'),
+                                onTap: () {
+                                  if (context.read<AuthProvider>().isLoggedIn) {
+                                    Navigator.pushNamed(context, '/flashcard/${topic.topicId}');
+                                  } else {
+                                    Navigator.pushNamed(context, AppRoutes.login);
+                                  }
+                                },
                                 child: Container(
                                   width: 36,
                                   height: 36,
@@ -1107,89 +1211,47 @@ class _HomeScreenState extends State<HomeScreen> {
                   ? 'Vui lòng đăng nhập lại để tiếp tục.'
                   : 'Kiểm tra kết nối mạng và thử lại.',
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                  fontSize: 13, color: _qGray, height: 1.5),
+              style: const TextStyle(fontSize: 13, color: _qGray),
             ),
             const SizedBox(height: 20),
             ElevatedButton(
-              onPressed: () async {
-                if (isUnauthorized) {
-                  await context.read<AuthProvider>().logout();
-                  if (!mounted) return;
-                  Navigator.pushNamedAndRemoveUntil(
-                    context,
-                    AppRoutes.login,
-                    (r) => false,
-                  );
-                  return;
-                }
+              onPressed: () {
+                final f = _studyApiService.fetchHomeOverview();
                 setState(() {
-                  _homeFuture =
-                      _studyApiService.fetchHomeOverview();
+                  _homeFuture = f;
                 });
               },
               style: ElevatedButton.styleFrom(
                 backgroundColor: _qBlue,
                 foregroundColor: Colors.white,
-                minimumSize: const Size(160, 48),
                 elevation: 0,
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14)),
               ),
-              child: Text(
-                isUnauthorized ? 'Đăng nhập lại' : 'Thử lại',
-                style: const TextStyle(fontWeight: FontWeight.w800),
-              ),
+              child: const Text('Thử lại',
+                  style: TextStyle(fontWeight: FontWeight.w800)),
             ),
           ],
         ),
       ),
     );
   }
-
-  // ── Sync event handler ─────────────────────────────────────────────────────
-  void _handleSyncEvent() {
-    final d = _homeData;
-    if (!mounted || d == null) return;
-
-    final event = _studySyncService.events.value;
-    HomeOverviewData? updated;
-
-    if (event.type == StudySyncEventType.favoriteChanged) {
-      final next = (d.dashboard.favoriteWordCount +
-              event.favoriteDelta)
-          .clamp(0, double.maxFinite)
-          .toInt();
-      updated = d.copyWith(
-        dashboard:
-            d.dashboard.copyWith(favoriteWordCount: next),
-      );
-    } else if (event.type == StudySyncEventType.profileUpdated &&
-        event.user != null) {
-      updated = d.copyWith(
-        currentUser: event.user,
-        dashboard: d.dashboard.copyWith(
-          targetDailyWords: event.user!.targetDailyWords,
-        ),
-      );
-    }
-
-    if (updated == null) return;
-    setState(() {
-      _homeData   = updated;
-      _homeFuture = Future.value(updated);
-    });
-  }
 }
 
-// ── Helper models ──────────────────────────────────────────────────────────────
+// ── Profile Bundle ─────────────────────────────────────────────────────────────
 class _ModeItem {
-  final String emoji, label, sub, route;
-  const _ModeItem(this.emoji, this.label, this.sub, this.route);
+  final String emoji;
+  final String title;
+  final String label;
+  final String sub;
+  final String route;
+  const _ModeItem(this.emoji, this.title, this.label, this.route, {this.sub = 'Bắt đầu'});
 }
 
 class _NotifItem {
-  final String emoji, text, time;
+  final String emoji;
+  final String text;
+  final String time;
   final bool unread;
   const _NotifItem(this.emoji, this.text, this.time, this.unread);
 }

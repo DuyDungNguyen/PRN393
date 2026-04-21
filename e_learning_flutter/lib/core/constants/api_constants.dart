@@ -1,3 +1,3 @@
 class ApiConstants {
-  static const String baseUrl = 'http://192.168.10.105:5157/api';
+  static const String baseUrl = 'http://192.168.1.11:5157/api';
 }

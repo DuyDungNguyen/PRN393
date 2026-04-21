@@ -15,7 +15,9 @@ class ApiClient {
     Map<String, String>? queryParameters,
   }) async {
     final uri = _buildUri(path, queryParameters: queryParameters);
-    final response = await http.get(uri, headers: await _headers(auth: auth));
+    final response = await http
+        .get(uri, headers: await _headers(auth: auth))
+        .timeout(const Duration(seconds: 5));
     return _handleResponse(response);
   }
 
@@ -25,11 +27,13 @@ class ApiClient {
     Map<String, dynamic>? body,
   }) async {
     final uri = _buildUri(path);
-    final response = await http.post(
-      uri,
-      headers: await _headers(auth: auth),
-      body: body == null ? null : jsonEncode(body),
-    );
+    final response = await http
+        .post(
+          uri,
+          headers: await _headers(auth: auth),
+          body: body == null ? null : jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 5));
     return _handleResponse(response);
   }
 
@@ -39,20 +43,24 @@ class ApiClient {
     Map<String, dynamic>? body,
   }) async {
     final uri = _buildUri(path);
-    final response = await http.put(
-      uri,
-      headers: await _headers(auth: auth),
-      body: body == null ? null : jsonEncode(body),
-    );
+    final response = await http
+        .put(
+          uri,
+          headers: await _headers(auth: auth),
+          body: body == null ? null : jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 5));
     return _handleResponse(response);
   }
 
   Future<dynamic> delete(String path, {bool auth = true}) async {
     final uri = _buildUri(path);
-    final response = await http.delete(
-      uri,
-      headers: await _headers(auth: auth),
-    );
+    final response = await http
+        .delete(
+          uri,
+          headers: await _headers(auth: auth),
+        )
+        .timeout(const Duration(seconds: 5));
     return _handleResponse(response);
   }
 

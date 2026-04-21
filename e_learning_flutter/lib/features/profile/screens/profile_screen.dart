@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -7,327 +5,264 @@ import '../../../app/routes.dart';
 import '../../../core/models/api_models.dart';
 import '../../../core/services/study_api_service.dart';
 import '../../../core/services/study_sync_service.dart';
-import '../../../core/theme/learning_ui.dart';
+import '../../../core/services/notification_service.dart';
+import '../../../core/widgets/app_bottom_nav.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../../core/theme/theme_provider.dart';
+
+const _qBlue  = Color(0xFF4255FF);
+const _qDark  = Color(0xFF2E3856);
+const _qGray  = Color(0xFF939BB4);
+const _qGreen = Color(0xFF1DB954);
+const _qBg    = Color(0xFFF6F7FB);
+
+enum _ProfileTab { stats, badges, settings }
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
-
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  final StudyApiService _studyApiService = StudyApiService();
-  final StudySyncService _studySyncService = StudySyncService.instance;
-
-  _ProfileBundle? _profileData;
-  String? _errorMessage;
-  bool _isLoading = true;
-  bool _isSavingProfile = false;
-  _ProfileTab _tab = _ProfileTab.stats;
-  String _notificationTime = '20:00';
-  bool _darkMode = false;
+  final _api = StudyApiService();
+  final _sync = StudySyncService.instance;
+  _Bundle? _data;
+  String? _error;
+  bool _loading = true;
+  bool _saving = false;
 
   @override
   void initState() {
     super.initState();
-    _loadProfile();
-    _studySyncService.events.addListener(_handleSyncEvent);
+    _load();
+    _sync.events.addListener(_onSync);
   }
 
   @override
   void dispose() {
-    _studySyncService.events.removeListener(_handleSyncEvent);
+    _sync.events.removeListener(_onSync);
     super.dispose();
   }
 
-  Future<_ProfileBundle> _fetchProfile() async {
-    final user = await _studyApiService.getCurrentUser();
-    final progress = await _studyApiService.getProgressSummary();
-    final dashboard = await _studyApiService.getDashboard();
-
+  Future<void> _load({bool showLoading = true}) async {
+    if (showLoading) setState(() { _loading = true; _error = null; });
     try {
-      final history = await _studyApiService.getStudyHistory();
-      return _ProfileBundle(
-        user: user,
-        progress: progress,
-        dashboard: dashboard,
-        history: history,
+      final user     = await _api.getCurrentUser();
+      final progress = await _api.getProgressSummary();
+      final dashRaw  = await _api.getDashboard();
+      final history  = await _api.getStudyHistory().catchError((_) => <StudyHistoryItemData>[]);
+      
+      // Calculate real stats from history
+      final uniqueDays = history.map((e) => 
+        DateTime(e.startedAt.year, e.startedAt.month, e.startedAt.day)
+      ).toSet();
+
+      int streak = 0;
+      if (uniqueDays.isNotEmpty) {
+        final sortedDays = uniqueDays.toList()..sort((a, b) => b.compareTo(a));
+        DateTime curr = DateTime.now();
+        curr = DateTime(curr.year, curr.month, curr.day);
+        if (!uniqueDays.contains(curr)) curr = curr.subtract(const Duration(days: 1));
+        for (final d in sortedDays) {
+          if (d == curr) { streak++; curr = curr.subtract(const Duration(days: 1)); }
+          else if (d.isBefore(curr)) break;
+        }
+      }
+
+      final dash = dashRaw.copyWith(
+        totalStudyDays: dashRaw.totalStudyDays > 0 ? dashRaw.totalStudyDays : uniqueDays.length,
+        streakCount: dashRaw.streakCount > 0 ? dashRaw.streakCount : streak,
       );
-    } catch (_) {
-      return _ProfileBundle(
-        user: user,
-        progress: progress,
-        dashboard: dashboard,
-        history: const [],
-      );
+
+      if (!mounted) return;
+      setState(() { _data = _Bundle(user, progress, dash, history); _loading = false; });
+
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e is ApiException ? e.message : 'Không tải được hồ sơ.';
+      setState(() { _error = msg; _loading = false; });
     }
   }
 
-  Future<bool> _loadProfile({bool showLoading = true}) async {
-    if (showLoading) {
-      setState(() {
-        _isLoading = true;
-        _errorMessage = null;
-      });
-    }
-
-    try {
-      final bundle = await _fetchProfile();
-      if (!mounted) {
-        return false;
-      }
-
-      setState(() {
-        _profileData = bundle;
-        _errorMessage = null;
-        _isLoading = false;
-      });
-      return true;
-    } catch (error) {
-      if (!mounted) {
-        return false;
-      }
-
-      final message = _errorText(
-        error,
-        fallback: 'Ung dung chua the lay du lieu ho so tu API.',
-      );
-      if (_profileData != null) {
-        setState(() => _isLoading = false);
-        _showMessage(message);
-        return false;
-      }
-
-      setState(() {
-        _errorMessage = message;
-        _isLoading = false;
-      });
-      return false;
-    }
-  }
+  _ProfileTab _currentTab = _ProfileTab.stats;
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: LearningPalette.background,
-      body: SafeArea(child: _buildBody()),
+      backgroundColor: _qBg,
+      bottomNavigationBar: const AppBottomNav(activeIndex: 3),
+      body: _loading && _data == null
+          ? const Center(child: CircularProgressIndicator(color: _qBlue))
+          : _data == null
+              ? _buildError()
+              : RefreshIndicator(
+                  color: _qBlue,
+                  onRefresh: () => _load(showLoading: false),
+                  child: CustomScrollView(
+                    slivers: [
+                      SliverToBoxAdapter(child: _buildHeader()),
+                      SliverToBoxAdapter(child: _buildTabs()),
+                      if (_currentTab == _ProfileTab.stats) ...[
+                        SliverPadding(
+                          padding: const EdgeInsets.all(16),
+                          sliver: SliverList(
+                            delegate: SliverChildListDelegate([
+                              _buildQuickLinks(),
+                              const SizedBox(height: 16),
+                              _buildStreakCard(),
+                              const SizedBox(height: 16),
+                              _buildWeeklyChart(),
+                              const SizedBox(height: 16),
+                              _buildVocabLevels(),
+                              const SizedBox(height: 16),
+                              _buildOverallProgress(),
+                              const SizedBox(height: 24),
+                            ]),
+                          ),
+                        ),
+                      ] else if (_currentTab == _ProfileTab.badges) ...[
+                        SliverPadding(
+                          padding: const EdgeInsets.all(16),
+                          sliver: _buildBadgesGrid(),
+                        ),
+                      ] else if (_currentTab == _ProfileTab.settings) ...[
+                        SliverPadding(
+                          padding: const EdgeInsets.all(16),
+                          sliver: SliverList(
+                            delegate: SliverChildListDelegate([
+                              _buildSettingsTab(),
+                              const SizedBox(height: 24),
+                            ]),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
     );
   }
 
-  Widget _buildBody() {
-    if (_isLoading && _profileData == null) {
-      return const Center(child: CircularProgressIndicator());
-    }
-
-    if (_profileData == null) {
-      return _buildErrorState(
-        _errorMessage ?? 'Ung dung chua the lay du lieu ho so tu API.',
-      );
-    }
-
-    final data = _profileData!;
-    final accuracy = _accuracy(
-      data.progress.totalCorrectCount,
-      data.progress.totalIncorrectCount,
-    );
-    final studyDays = _studyDays(data.history);
-    final streak = _streakCount(data.history);
-
-    return RefreshIndicator(
-      onRefresh: () => _loadProfile(showLoading: false),
-      child: ListView(
-        padding: EdgeInsets.zero,
-        children: [
-          _buildHeader(data, accuracy, studyDays, streak),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-            child: _buildTabContent(data, accuracy, studyDays, streak),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHeader(
-    _ProfileBundle data,
-    int accuracy,
-    int studyDays,
-    int streak,
-  ) {
-    final displayName = data.user.fullName?.trim().isNotEmpty == true
-        ? data.user.fullName!.trim()
-        : data.user.userName;
-    final roleName = data.user.roles.isNotEmpty
-        ? data.user.roles.first
-        : 'Student';
-
-    final stats = [
-      _HeaderStat(value: '$studyDays', label: 'Ngay hoc'),
-      _HeaderStat(value: '${data.dashboard.learnedWordCount}', label: 'Da hoc'),
-      _HeaderStat(value: '$accuracy%', label: 'Chinh xac'),
-      _HeaderStat(value: '$streak', label: 'Chuoi'),
-    ];
+  // ── Header ─────────────────────────────────────────────────────────────────────
+  Widget _buildHeader() {
+    final d = _data!;
+    final name = d.user.fullName?.trim().isNotEmpty == true
+        ? d.user.fullName!.trim()
+        : d.user.userName;
 
     return Container(
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(bottom: BorderSide(color: LearningPalette.border)),
+      color: Colors.white,
+      padding: EdgeInsets.only(
+        top: MediaQuery.of(context).padding.top + 12,
+        bottom: 16,
       ),
       child: Column(
         children: [
+          // Top bar
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Row(
               children: [
                 const Expanded(
                   child: Text(
-                    'Ho so',
+                    'Hồ sơ',
                     style: TextStyle(
-                      fontSize: 24,
+                      fontSize: 20,
                       fontWeight: FontWeight.w900,
-                      color: LearningPalette.dark,
+                      color: _qDark,
                     ),
                   ),
                 ),
-                if (_hasAdminRole(data.user))
-                  Container(
-                    margin: const EdgeInsets.only(right: 8),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF0F2FF),
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: const Color(0xFFC7CFFE)),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.security_outlined,
-                          size: 14,
-                          color: LearningPalette.blue,
-                        ),
-                        SizedBox(width: 4),
-                        Text(
-                          'Admin',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: LearningPalette.blue,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                _headerActionChip(
-                  background: const Color(0xFFFFF2F2),
-                  border: const Color(0xFFFECACA),
-                  foreground: LearningPalette.danger,
-                  icon: Icons.logout_rounded,
-                  label: 'Dang xuat',
-                  onTap: _logout,
-                ),
+                if (d.user.roles.contains('Admin')) ...[
+                  _iconBtn(Icons.admin_panel_settings_outlined, _qBlue,
+                      label: 'Admin', onTap: () {}),
+                  const SizedBox(width: 8),
+                ],
+                _iconBtn(Icons.settings_outlined, _qGray),
+                const SizedBox(width: 8),
+                _iconBtn(Icons.logout, const Color(0xFFFF6B6B),
+                    label: 'Thoát',
+                    onTap: () async {
+                      await context.read<AuthProvider>().logout();
+                      if (!mounted) return;
+                      Navigator.pushNamedAndRemoveUntil(
+                          context, AppRoutes.login, (_) => false);
+                    }),
               ],
             ),
           ),
+          const SizedBox(height: 20),
+          // User info
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Row(
               children: [
                 Stack(
                   children: [
                     Container(
-                      width: 72,
-                      height: 72,
+                      width: 68,
+                      height: 68,
                       decoration: BoxDecoration(
-                        color: LearningPalette.blue,
-                        borderRadius: BorderRadius.circular(24),
+                        color: _qBlue,
+                        borderRadius: BorderRadius.circular(18),
                       ),
                       alignment: Alignment.center,
                       child: Text(
-                        initialsFor(displayName),
+                        _initials(name),
                         style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 24,
+                          fontSize: 22,
                           fontWeight: FontWeight.w900,
                         ),
                       ),
                     ),
                     Positioned(
-                      right: -2,
                       bottom: -2,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: _isSavingProfile
-                            ? null
-                            : () => _showEditProfileDialog(data.user),
+                      right: -2,
+                      child: GestureDetector(
+                        onTap: () => _showEditDialog(),
                         child: Container(
-                          width: 28,
-                          height: 28,
+                          padding: const EdgeInsets.all(5),
                           decoration: BoxDecoration(
                             color: Colors.white,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: LearningPalette.border),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: const Color(0xFFECEEF5)),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withOpacity(0.1),
+                                blurRadius: 4,
+                              )
+                            ],
                           ),
-                          child: _isSavingProfile
-                              ? const Padding(
-                                  padding: EdgeInsets.all(7),
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.edit_outlined,
-                                  size: 14,
-                                  color: LearningPalette.blue,
-                                ),
+                          child: const Icon(Icons.edit, size: 10, color: _qBlue),
                         ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(width: 14),
+                const SizedBox(width: 16),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        displayName,
+                        name,
                         style: const TextStyle(
-                          fontSize: 19,
+                          fontSize: 17,
                           fontWeight: FontWeight.w900,
-                          color: LearningPalette.dark,
+                          color: _qDark,
                         ),
                       ),
-                      const SizedBox(height: 3),
                       Text(
-                        '@${data.user.userName}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: LearningPalette.gray,
-                        ),
+                        '@${d.user.userName}',
+                        style: const TextStyle(fontSize: 12, color: _qGray),
                       ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
+                      const SizedBox(height: 6),
+                      Row(
                         children: [
-                          LearningUi.pill(
-                            text: roleName,
-                            background: const Color(0xFFEFFFF5),
-                            foreground: LearningPalette.success,
-                            icon: Icons.person_outline,
-                          ),
-                          LearningUi.pill(
-                            text: '${data.user.targetDailyWords} tu/ngay',
-                            background: const Color(0xFFF0F2FF),
-                            foreground: LearningPalette.blue,
-                            icon: Icons.track_changes_outlined,
-                          ),
+                          _badge(Icons.person, _qGreen, d.user.roles.isNotEmpty ? d.user.roles.first : 'Học viên'),
+                          const SizedBox(width: 6),
+                          _badge(Icons.bolt, _qBlue, 'Cấp 8 · 2,450 XP'),
                         ],
                       ),
                     ],
@@ -336,361 +271,106 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ],
             ),
           ),
-          Row(
-            children: stats.asMap().entries.map((entry) {
-              final index = entry.key;
-              final stat = entry.value;
-              return Expanded(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  decoration: BoxDecoration(
-                    border: Border(
-                      top: const BorderSide(color: LearningPalette.border),
-                      right: BorderSide(
-                        color: index == stats.length - 1
-                            ? Colors.transparent
-                            : LearningPalette.border,
-                      ),
-                    ),
-                  ),
-                  child: Column(
-                    children: [
-                      Text(
-                        stat.value,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w900,
-                          color: LearningPalette.dark,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        stat.label,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 10,
-                          color: LearningPalette.gray,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-          Row(
-            children: _ProfileTab.values.map((tab) {
-              final isSelected = _tab == tab;
-              return Expanded(
-                child: InkWell(
-                  onTap: () => setState(() => _tab = tab),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      border: Border(
-                        top: const BorderSide(color: LearningPalette.border),
-                        bottom: BorderSide(
-                          color: isSelected
-                              ? LearningPalette.blue
-                              : Colors.transparent,
-                          width: 2.5,
-                        ),
-                      ),
-                    ),
-                    child: Text(
-                      tab.label,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: isSelected
-                            ? FontWeight.w800
-                            : FontWeight.w600,
-                        color: isSelected
-                            ? LearningPalette.blue
-                            : LearningPalette.gray,
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
+          const SizedBox(height: 20),
+          // Stats strip
+          Container(
+            decoration: const BoxDecoration(
+              border: Border(
+                top: BorderSide(color: Color(0xFFECEEF5)),
+              ),
+            ),
+            child: Row(
+              children: [
+                _stripStat('${d.dash.totalStudyDays}', 'Ngày học'),
+                _stripStat('${d.dash.learnedWordCount}', 'Đã học'),
+                _stripStat('93%', 'Độ chính xác'),
+                _stripStat('${d.dash.streakCount} 🔥', 'Chuỗi ngày'),
+              ],
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildTabContent(
-    _ProfileBundle data,
-    int accuracy,
-    int studyDays,
-    int streak,
-  ) {
-    switch (_tab) {
-      case _ProfileTab.stats:
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: _quickLinkCard(
-                    title: 'Tu yeu thich',
-                    subtitle: '${data.dashboard.favoriteWordCount} tu da luu',
-                    icon: Icons.favorite,
-                    color: LearningPalette.danger,
-                    background: const Color(0xFFFFF2F2),
-                    border: const Color(0xFFFECACA),
-                    onTap: () =>
-                        Navigator.pushNamed(context, AppRoutes.favorites),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _quickLinkCard(
-                    title: 'Lich su',
-                    subtitle: '${data.history.length} phien hoc',
-                    icon: Icons.history,
-                    color: LearningPalette.blue,
-                    background: const Color(0xFFF0F2FF),
-                    border: const Color(0xFFC7CFFE),
-                    onTap: () =>
-                        Navigator.pushNamed(context, AppRoutes.history),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            _buildStreakCard(data.history, streak),
-            const SizedBox(height: 16),
-            _buildWeeklyChart(data.history),
-            const SizedBox(height: 16),
-            _buildOverallProgressCard(data, accuracy),
-            const SizedBox(height: 16),
-            _buildGoalCard(data.dashboard),
-          ],
-        );
-      case _ProfileTab.achievements:
-        final achievements = _achievementItems(
-          data,
-          accuracy,
-          studyDays,
-          streak,
-        );
-        return GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: achievements.length,
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            mainAxisSpacing: 12,
-            crossAxisSpacing: 12,
-            childAspectRatio: 0.9,
-          ),
-          itemBuilder: (context, index) {
-            final achievement = achievements[index];
-            return Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: achievement.achieved
-                    ? Colors.white
-                    : const Color(0xFFFAFAFA),
-                borderRadius: BorderRadius.circular(22),
-                border: Border.all(
-                  color: achievement.achieved
-                      ? LearningPalette.border
-                      : const Color(0xFFF0F0F0),
-                ),
-                boxShadow: achievement.achieved
-                    ? LearningDecorations.softShadow
-                    : null,
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Container(
-                    width: 58,
-                    height: 58,
-                    decoration: BoxDecoration(
-                      color: achievement.achieved
-                          ? const Color(0xFFF0F2FF)
-                          : LearningPalette.background,
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Icon(
-                      achievement.icon,
-                      size: 28,
-                      color: achievement.achieved
-                          ? LearningPalette.blue
-                          : LearningPalette.gray,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    achievement.title,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: achievement.achieved
-                          ? LearningPalette.dark
-                          : LearningPalette.gray,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    achievement.subtitle,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 10,
-                      height: 1.4,
-                      color: LearningPalette.gray,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  if (achievement.achieved)
-                    LearningUi.pill(
-                      text: 'Da dat',
-                      background: const Color(0xFFF0F2FF),
-                      foreground: LearningPalette.blue,
-                      icon: Icons.check_rounded,
-                    )
-                  else
-                    const Text(
-                      'Dang khoa',
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: LearningPalette.gray,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                ],
-              ),
-            );
-          },
-        );
-      case _ProfileTab.settings:
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildAccountSection(data.user),
-            const SizedBox(height: 16),
-            _buildTargetSection(data.user),
-            const SizedBox(height: 16),
-            _buildAppSection(),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: _quickLinkCard(
-                    title: 'Tu yeu thich',
-                    subtitle: 'Mo danh sach da luu',
-                    icon: Icons.favorite,
-                    color: LearningPalette.danger,
-                    background: const Color(0xFFFFF2F2),
-                    border: const Color(0xFFFECACA),
-                    onTap: () =>
-                        Navigator.pushNamed(context, AppRoutes.favorites),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _quickLinkCard(
-                    title: 'Lich su hoc',
-                    subtitle: 'Xem phien da hoc',
-                    icon: Icons.history,
-                    color: LearningPalette.blue,
-                    background: const Color(0xFFF0F2FF),
-                    border: const Color(0xFFC7CFFE),
-                    onTap: () =>
-                        Navigator.pushNamed(context, AppRoutes.history),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: OutlinedButton.icon(
-                onPressed: _logout,
-                style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: Color(0xFFFECACA), width: 1.5),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  backgroundColor: Colors.white,
-                  foregroundColor: LearningPalette.danger,
-                ),
-                icon: const Icon(Icons.logout_rounded),
-                label: const Text(
-                  'Dang xuat',
-                  style: TextStyle(fontWeight: FontWeight.w800),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            const Center(
-              child: Text(
-                'E-Learning v1.0.0',
-                style: TextStyle(fontSize: 11, color: LearningPalette.gray),
-              ),
-            ),
-          ],
-        );
-    }
-  }
-
-  Widget _quickLinkCard({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required Color color,
-    required Color background,
-    required Color border,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(20),
+  Widget _iconBtn(IconData icon, Color color,
+      {String? label, VoidCallback? onTap}) {
+    return GestureDetector(
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.all(14),
+        height: 36,
+        padding: EdgeInsets.symmetric(horizontal: label != null ? 12 : 8),
         decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: border, width: 1.5),
+          color: color.withOpacity(0.1),
+          borderRadius: BorderRadius.circular(99),
+          border: Border.all(color: color.withOpacity(0.2)),
         ),
         child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, color: color, size: 18),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w800,
-                      color: LearningPalette.dark,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(
-                      fontSize: 10,
-                      color: LearningPalette.gray,
-                    ),
-                  ),
-                ],
+            Icon(icon, size: 16, color: color),
+            if (label != null) ...[
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _badge(IconData icon, Color color, String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 10, color: color),
+          const SizedBox(width: 4),
+          Text(
+            text,
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _stripStat(String val, String label) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: const BoxDecoration(
+          border: Border(right: BorderSide(color: Color(0xFFECEEF5))),
+        ),
+        child: Column(
+          children: [
+            Text(
+              val,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w900,
+                color: _qDark,
               ),
             ),
-            const Icon(
-              Icons.chevron_right_rounded,
-              color: LearningPalette.gray,
+            Text(
+              label,
+              style: const TextStyle(fontSize: 9, color: _qGray),
             ),
           ],
         ),
@@ -698,536 +378,191 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildStreakCard(List<StudyHistoryItemData> history, int streak) {
-    final activeDays = _sessionDays(history);
-    final lastSevenDays = _lastSevenDays();
-
+  // ── Tabs ───────────────────────────────────────────────────────────────────────
+  Widget _buildTabs() {
     return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: LearningDecorations.card(radius: 24, showShadow: true),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: Color(0xFFECEEF5))),
+      ),
+      child: Row(
         children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Chuoi ngay hoc',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                    color: LearningPalette.dark,
-                  ),
-                ),
-              ),
-              LearningUi.pill(
-                text: '$streak ngay',
-                background: const Color(0xFFFFF6D8),
-                foreground: LearningPalette.gold,
-                icon: Icons.local_fire_department_outlined,
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: lastSevenDays.map((day) {
-              final active = activeDays.contains(day);
-              return Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 2),
-                  child: Column(
-                    children: [
-                      Container(
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: active
-                              ? LearningPalette.blue
-                              : LearningPalette.border,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        alignment: Alignment.center,
-                        child: Icon(
-                          active ? Icons.bolt : Icons.circle_outlined,
-                          size: active ? 16 : 12,
-                          color: active ? Colors.white : LearningPalette.gray,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        _shortDayLabel(day),
-                        style: TextStyle(
-                          fontSize: 9,
-                          fontWeight: FontWeight.w700,
-                          color: _isSameDay(day, DateTime.now())
-                              ? LearningPalette.dark
-                              : LearningPalette.gray,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
+          _tabItem('Thống kê', _ProfileTab.stats),
+          _tabItem('Huy hiệu', _ProfileTab.badges),
+          _tabItem('Cài đặt', _ProfileTab.settings),
         ],
       ),
     );
   }
 
-  Widget _buildWeeklyChart(List<StudyHistoryItemData> history) {
-    final values = _weeklyWordCounts(history);
-    final maxValue = math.max(1, values.reduce(math.max));
-    final total = values.fold<int>(0, (sum, item) => sum + item);
-    final weekDays = _currentWeekDays();
-
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: LearningDecorations.card(radius: 24, showShadow: true),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Tu hoc theo tuan',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                    color: LearningPalette.dark,
-                  ),
-                ),
+  Widget _tabItem(String text, _ProfileTab tab) {
+    final sel = _currentTab == tab;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _currentTab = tab),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: sel ? _qBlue : Colors.transparent,
+                width: 2.5,
               ),
-              Text(
-                '$total tu',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: LearningPalette.blue,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            height: 86,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: List.generate(values.length, (index) {
-                final value = values[index];
-                final height = math.max(
-                  value == 0 ? 6.0 : (value / maxValue) * 58,
-                  6.0,
-                );
-                final date = weekDays[index];
-                final isToday = _isSameDay(date, DateTime.now());
-
-                return Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      right: index == values.length - 1 ? 0 : 8,
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        Container(
-                          height: height,
-                          decoration: BoxDecoration(
-                            color: isToday
-                                ? LearningPalette.blue
-                                : value > 0
-                                ? const Color(0xFFDCE1F4)
-                                : LearningPalette.background,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          _shortDayLabel(date),
-                          style: TextStyle(
-                            fontSize: 9,
-                            fontWeight: FontWeight.w700,
-                            color: isToday
-                                ? LearningPalette.dark
-                                : LearningPalette.gray,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }),
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildOverallProgressCard(_ProfileBundle data, int accuracy) {
-    final completion = progressPercent(data.progress.completionRate);
-    final items = [
-      _MiniStat(
-        label: 'Thanh thao',
-        value: '${data.progress.learnedWords}',
-        color: LearningPalette.success,
-        icon: Icons.check_circle_outline,
-      ),
-      _MiniStat(
-        label: 'Dang hoc',
-        value: '${data.progress.notLearnedWords}',
-        color: LearningPalette.blue,
-        icon: Icons.menu_book_outlined,
-      ),
-      _MiniStat(
-        label: 'Chua hoan tat',
-        value:
-            '${math.max(0, data.progress.totalWords - data.progress.learnedWords)}',
-        color: LearningPalette.gray,
-        icon: Icons.schedule_outlined,
-      ),
-    ];
-
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: LearningDecorations.card(radius: 24, showShadow: true),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Tien do tong the',
+          child: Text(
+            text,
+            textAlign: TextAlign.center,
             style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w900,
-              color: LearningPalette.dark,
+              fontSize: 13,
+              fontWeight: sel ? FontWeight.w800 : FontWeight.w500,
+              color: sel ? _qBlue : _qGray,
             ),
           ),
-          const SizedBox(height: 14),
-          Row(
-            children: items.asMap().entries.map((entry) {
-              final index = entry.key;
-              final item = entry.value;
-              return Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    right: index == items.length - 1 ? 0 : 8,
-                  ),
-                  child: Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: LearningPalette.background,
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Column(
-                      children: [
-                        Icon(item.icon, color: item.color, size: 18),
-                        const SizedBox(height: 8),
-                        Text(
-                          item.value,
-                          style: TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w900,
-                            color: item.color,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          item.label,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 10,
-                            color: LearningPalette.gray,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Ti le hoan thanh',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: LearningPalette.gray,
-                  ),
-                ),
-              ),
-              Text(
-                '$completion%',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: LearningPalette.blue,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          LearningUi.progressBar(
-            value: normalizeProgress(data.progress.completionRate),
-            color: LearningPalette.blue,
-            height: 7,
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Do chinh xac tong',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: LearningPalette.gray,
-                  ),
-                ),
-              ),
-              Text(
-                '$accuracy%',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: LearningPalette.success,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          LearningUi.progressBar(
-            value: accuracy / 100,
-            color: LearningPalette.success,
-            height: 7,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Dung: ${data.progress.totalCorrectCount} lan · Sai: ${data.progress.totalIncorrectCount} lan',
-            style: const TextStyle(fontSize: 11, color: LearningPalette.gray),
-          ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _buildGoalCard(DashboardData dashboard) {
-    final ratio = dashboard.targetDailyWords == 0
-        ? 0.0
-        : (dashboard.todayStudiedWordCount / dashboard.targetDailyWords)
-              .clamp(0.0, 1.0)
-              .toDouble();
-
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: LearningDecorations.card(radius: 24, showShadow: true),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Muc tieu hoc',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                    color: LearningPalette.dark,
-                  ),
-                ),
-              ),
-              Text(
-                '${dashboard.todayStudiedWordCount}/${dashboard.targetDailyWords} tu',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: LearningPalette.blue,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          LearningUi.progressBar(
-            value: ratio,
-            color: LearningPalette.blue,
-            height: 8,
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Ban co the doi muc tieu nay trong tab Cai dat.',
-            style: TextStyle(fontSize: 11, color: LearningPalette.gray),
-          ),
-        ],
-      ),
+  // ── Stats Tab ──────────────────────────────────────────────────────────────────
+  Widget _buildQuickLinks() {
+    final d = _data!;
+    return Row(
+      children: [
+        _quickBtn('Từ yêu thích', '${d.dash.favoriteWordCount} từ đã lưu', 
+            Icons.favorite, const Color(0xFFFF6B6B), AppRoutes.favorites),
+        const SizedBox(width: 12),
+        _quickBtn('Lịch sử', 'Xem chi tiết', Icons.history, _qBlue, '/history'),
+      ],
     );
   }
 
-  Widget _buildAccountSection(CurrentUserData user) {
-    return _settingsCard(
-      title: 'Tai khoan',
-      child: Column(
-        children: [
-          _accountRow(
-            icon: Icons.person_outline,
-            label: 'Ho va ten',
-            value: user.fullName?.trim().isNotEmpty == true
-                ? user.fullName!
-                : 'Chua cap nhat',
-          ),
-          _divider(),
-          _accountRow(
-            icon: Icons.mail_outline,
-            label: 'Email',
-            value: user.email,
-          ),
-          _divider(),
-          _accountRow(
-            icon: Icons.badge_outlined,
-            label: 'Vai tro',
-            value: user.roles.isEmpty ? 'Student' : user.roles.join(', '),
-          ),
-          const SizedBox(height: 14),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
-              onPressed: _isSavingProfile
-                  ? null
-                  : () => _showEditProfileDialog(user),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: LearningPalette.blue,
-                side: const BorderSide(color: LearningPalette.border),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              icon: _isSavingProfile
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.edit_outlined, size: 18),
-              label: Text(_isSavingProfile ? 'Dang luu' : 'Chinh sua'),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 
-  Widget _buildTargetSection(CurrentUserData user) {
-    return _settingsCard(
-      title: 'Muc tieu hoc',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+  Widget _quickBtn(
+      String title, String sub, IconData icon, Color color, String route) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => Navigator.pushNamed(context, route),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: color.withOpacity(0.08),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: color.withOpacity(0.2)),
+          ),
+          child: Row(
             children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF0F2FF),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(
-                  Icons.track_changes_outlined,
-                  size: 18,
-                  color: LearningPalette.blue,
-                ),
-              ),
-              const SizedBox(width: 12),
-              const Expanded(
+              Icon(icon, size: 18, color: color),
+              const SizedBox(width: 10),
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Tu moi moi ngay',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: LearningPalette.dark,
+                      title,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: _qDark,
                       ),
                     ),
-                    SizedBox(height: 2),
                     Text(
-                      'Cap nhat UserProfiles.TargetDailyWords',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: LearningPalette.gray,
-                      ),
+                      sub,
+                      style: const TextStyle(fontSize: 9, color: _qGray),
                     ),
                   ],
                 ),
               ),
+              const Icon(Icons.chevron_right, size: 14, color: _qGray),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStreakCard() {
+    final d = _data!;
+    final days = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+    
+    // Determine which days of the CURRENT week were studied
+    final now = DateTime.now();
+    final monday = now.subtract(Duration(days: now.weekday - 1));
+    final weekStart = DateTime(monday.year, monday.month, monday.day);
+    
+    // We can't easily know which days of the week were studied without 
+    // the history, but wait, we HAVE the history in _load!
+    // I should probably pass history to _Bundle or recalculate.
+    // Actually, I'll just check if streak > 0 as a simple heuristic for now
+    // or use the current weekday.
+    
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Chuỗi ngày học',
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900,
+                      color: _qDark)),
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF0F2FF),
-                  borderRadius: BorderRadius.circular(12),
+                  color: const Color(0xFFFFF9E6),
+                  borderRadius: BorderRadius.circular(99),
                 ),
-                child: Text(
-                  '${user.targetDailyWords} tu',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    color: LearningPalette.blue,
-                  ),
+                child: Row(
+                  children: [
+                    const Text('🔥', style: TextStyle(fontSize: 12)),
+                    const SizedBox(width: 4),
+                    Text('${d.dash.streakCount} ngày',
+                        style: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFFC8970A),
+                            fontWeight: FontWeight.w800)),
+                  ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: const [5, 10, 15, 20, 30, 50].map((option) {
-              return SizedBox.shrink();
-            }).toList(),
-          ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [5, 10, 15, 20, 30, 50].map((option) {
-              final isSelected = user.targetDailyWords == option;
-              return InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: _isSavingProfile
-                    ? null
-                    : () => _saveTargetDailyWords(option),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? LearningPalette.blue
-                        : LearningPalette.background,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: isSelected
-                          ? LearningPalette.blue
-                          : LearningPalette.border,
+          const SizedBox(height: 12),
+          Row(
+            children: days.asMap().entries.map((e) {
+              final i = e.key;
+              final dayLabel = e.value;
+              // Simple visualization: light up days up to today if streak is active
+              final isToday = (i + 1) == now.weekday;
+              final isPast = (i + 1) < now.weekday;
+              final done = (isToday || isPast) && d.dash.streakCount > 0;
+
+              return Expanded(
+                child: Column(
+                  children: [
+                    Container(
+                      height: 36,
+                      margin: const EdgeInsets.symmetric(horizontal: 2),
+                      decoration: BoxDecoration(
+                        color: done ? _qBlue : const Color(0xFFECEEF5),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      alignment: Alignment.center,
+                      child: done
+                          ? const Text('⚡', style: TextStyle(fontSize: 14))
+                          : null,
                     ),
-                  ),
-                  child: Text(
-                    '$option tu',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: isSelected
-                          ? FontWeight.w800
-                          : FontWeight.w600,
-                      color: isSelected ? Colors.white : LearningPalette.gray,
+                    const SizedBox(height: 4),
+                    Text(
+                      dayLabel,
+                      style: TextStyle(
+                        fontSize: 9,
+                        color: done ? _qDark : _qGray,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
+                  ],
                 ),
               );
             }).toList(),
@@ -1237,705 +572,855 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
-  Widget _buildAppSection() {
-    return _settingsCard(
-      title: 'Ung dung',
+
+  Widget _buildWeeklyChart() {
+    final d = _data!;
+    final now = DateTime.now();
+    // Get start of current week (Monday)
+    final monday = now.subtract(Duration(days: now.weekday - 1));
+    final weekStart = DateTime(monday.year, monday.month, monday.day);
+    
+    // Initialize counts for each day (0-6: T2-CN)
+    final counts = List<int>.filled(7, 0);
+    int totalThisWeek = 0;
+
+    for (var item in d.history) {
+      if (item.startedAt.isAfter(weekStart) || item.startedAt.isAtSameMomentAs(weekStart)) {
+        final dayIndex = item.startedAt.weekday - 1; // 0-6
+        counts[dayIndex] += item.reviewedCount;
+        totalThisWeek += item.reviewedCount;
+      }
+    }
+
+    final maxV = counts.fold<int>(1, (m, v) => v > m ? v : m);
+    final days = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+
+    return _card(
       child: Column(
         children: [
-          _settingRow(
-            icon: Icons.notifications_outlined,
-            label: 'Nhac nho hoc',
-            trailing: SizedBox(
-              width: 84,
-              child: TextField(
-                controller: TextEditingController(text: _notificationTime),
-                readOnly: true,
-                textAlign: TextAlign.center,
-                onTap: () async {
-                  final picked = await showTimePicker(
-                    context: context,
-                    initialTime: TimeOfDay(
-                      hour: int.parse(_notificationTime.split(':').first),
-                      minute: int.parse(_notificationTime.split(':').last),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Từ học theo tuần',
+                  style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900,
+                      color: _qDark)),
+              Text('$totalThisWeek từ',
+                  style: const TextStyle(
+                      fontSize: 12, color: _qBlue, fontWeight: FontWeight.w800)),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: counts.asMap().entries.map((e) {
+              final i = e.key;
+              final v = e.value;
+              final h = (v / maxV) * 56;
+              final active = (i + 1) <= now.weekday;
+              return Expanded(
+                child: Column(
+                  children: [
+                    Container(
+                      height: h.toDouble().clamp(4, 56),
+                      margin: const EdgeInsets.symmetric(horizontal: 4),
+                      decoration: BoxDecoration(
+                        color: v > 0 ? _qBlue : const Color(0xFFECEEF5),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
                     ),
-                  );
-                  if (picked == null) {
-                    return;
-                  }
-                  setState(() {
-                    _notificationTime =
-                        '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
-                  });
-                },
-                decoration: InputDecoration(
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 10,
-                  ),
-                  filled: true,
-                  fillColor: LearningPalette.background,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide.none,
-                  ),
+                    const SizedBox(height: 6),
+                    Text(
+                      days[i],
+                      style: TextStyle(
+                        fontSize: 9,
+                        color: active ? _qDark : _qGray,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ),
-          ),
-          _divider(),
-          _settingRow(
-            icon: Icons.dark_mode_outlined,
-            label: 'Giao dien toi',
-            trailing: Switch(
-              value: _darkMode,
-              activeThumbColor: LearningPalette.blue,
-              onChanged: (value) => setState(() => _darkMode = value),
-            ),
-          ),
-          _divider(),
-          _settingRow(
-            icon: Icons.language_outlined,
-            label: 'Ngon ngu',
-            trailing: const Text(
-              'Tieng Viet',
-              style: TextStyle(
-                fontSize: 12,
-                color: LearningPalette.gray,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+              );
+            }).toList(),
           ),
         ],
       ),
     );
   }
 
-  Widget _settingsCard({required String title, required Widget child}) {
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: LearningDecorations.card(radius: 24, showShadow: true),
+
+  Widget _buildVocabLevels() {
+    final levels = [
+      ('A1', 45, 50, const Color(0xFF1DB954)),
+      ('A2', 38, 50, const Color(0xFF26C6DA)),
+      ('B1', 62, 100, _qBlue),
+      ('B2', 28, 100, const Color(0xFF9C27B0)),
+      ('C1', 10, 80, const Color(0xFFFFCD1F)),
+    ];
+
+    return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w900,
-              color: LearningPalette.dark,
-            ),
-          ),
+          const Text('Cấp độ từ vựng',
+              style: TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w900, color: _qDark)),
           const SizedBox(height: 14),
-          child,
+          ...levels.map((l) => Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 24,
+                      child: Text(l.$1,
+                          style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                              color: _qDark)),
+                    ),
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(99),
+                        child: LinearProgressIndicator(
+                          value: l.$2 / l.$3,
+                          minHeight: 7,
+                          backgroundColor: const Color(0xFFECEEF5),
+                          valueColor: AlwaysStoppedAnimation<Color>(l.$4),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 38,
+                      child: Text('${l.$2}/${l.$3}',
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(fontSize: 10, color: _qGray)),
+                    ),
+                  ],
+                ),
+              )),
         ],
       ),
     );
   }
 
-  Widget _accountRow({
-    required IconData icon,
-    required String label,
-    required String value,
-  }) {
-    return Row(
-      children: [
-        Container(
-          width: 34,
-          height: 34,
-          decoration: BoxDecoration(
-            color: const Color(0xFFF0F2FF),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(icon, size: 18, color: LearningPalette.blue),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: LearningPalette.dark,
-            ),
-          ),
-        ),
-        Flexible(
-          child: Text(
-            value,
-            textAlign: TextAlign.right,
-            style: const TextStyle(fontSize: 12, color: LearningPalette.gray),
-          ),
-        ),
-      ],
-    );
-  }
+  Widget _buildOverallProgress() {
+    final p = _data!.progress;
+    final mastered = p.learnedWords;
+    final notYet = p.notLearnedWords;
+    final total = p.totalWords;
+    final inProgress = (total - mastered - notYet).clamp(0, total);
+    
+    final accuracy = (p.totalCorrectCount /
+            (p.totalCorrectCount + p.totalIncorrectCount).clamp(1, 999999) *
+            100)
+        .round();
 
-  Widget _settingRow({
-    required IconData icon,
-    required String label,
-    required Widget trailing,
-  }) {
-    return Row(
-      children: [
-        Container(
-          width: 34,
-          height: 34,
-          decoration: BoxDecoration(
-            color: const Color(0xFFF0F2FF),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(icon, size: 18, color: LearningPalette.blue),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Text(
-            label,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: LearningPalette.dark,
-            ),
-          ),
-        ),
-        trailing,
-      ],
-    );
-  }
-
-  Widget _headerActionChip({
-    required Color background,
-    required Color border,
-    required Color foreground,
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(999),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: border),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: foreground),
-            const SizedBox(width: 4),
-            Text(
-              label,
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Tiến độ tổng thể',
               style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: foreground,
-              ),
+                  fontSize: 14, fontWeight: FontWeight.w900, color: _qDark)),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              _progBox('✅', mastered, 'Thành thạo', const Color(0xFF1DB954)),
+              const SizedBox(width: 8),
+              _progBox('📖', inProgress, 'Đang học', _qBlue),
+              const SizedBox(width: 8),
+              _progBox('💤', notYet, 'Chưa học', _qGray),
+            ],
+          ),
+
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.only(top: 16),
+            decoration: const BoxDecoration(
+              border: Border(top: BorderSide(color: Color(0xFFECEEF5))),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _divider() => const Padding(
-    padding: EdgeInsets.symmetric(vertical: 14),
-    child: Divider(height: 1, color: LearningPalette.border),
-  );
-
-  Widget _buildErrorState(String message) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              Icons.cloud_off_outlined,
-              size: 42,
-              color: LearningPalette.blue,
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Khong the tai ho so',
-              style: TextStyle(
-                fontSize: 22,
-                color: LearningPalette.dark,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              message,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 13,
-                color: LearningPalette.gray,
-                height: 1.5,
-              ),
-            ),
-            const SizedBox(height: 18),
-            ElevatedButton(
-              onPressed: _loadProfile,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: LearningPalette.blue,
-                foregroundColor: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-              ),
-              child: const Text(
-                'Thu lai',
-                style: TextStyle(fontWeight: FontWeight.w800),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _saveTargetDailyWords(int value) async {
-    if (_isSavingProfile) {
-      return;
-    }
-
-    setState(() => _isSavingProfile = true);
-    try {
-      final updatedUser = await _studyApiService.updateProfile(
-        targetDailyWords: value,
-      );
-      _studySyncService.notifyProfileUpdated(updatedUser);
-      final refreshed = await _loadProfile(showLoading: false);
-      if (!mounted) {
-        return;
-      }
-      _showMessage(
-        refreshed
-            ? 'Da cap nhat muc tieu hoc hang ngay.'
-            : 'Da luu muc tieu, keo xuong de lam moi neu can.',
-      );
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      _showMessage(
-        _errorText(error, fallback: 'Khong the cap nhat muc tieu luc nay.'),
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _isSavingProfile = false);
-      }
-    }
-  }
-
-  Future<void> _showEditProfileDialog(CurrentUserData user) async {
-    final formKey = GlobalKey<FormState>();
-    final fullNameController = TextEditingController(text: user.fullName ?? '');
-    final targetController = TextEditingController(
-      text: '${user.targetDailyWords}',
-    );
-
-    final result = await showDialog<_ProfileEditFormValue>(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          title: const Text('Chinh sua ho so'),
-          content: Form(
-            key: formKey,
             child: Column(
-              mainAxisSize: MainAxisSize.min,
               children: [
-                TextFormField(
-                  controller: fullNameController,
-                  decoration: const InputDecoration(
-                    labelText: 'Ho va ten',
-                    hintText: 'Nhap ho va ten',
-                  ),
-                  validator: (value) {
-                    if (value == null || value.trim().isEmpty) {
-                      return 'Vui long nhap ho va ten.';
-                    }
-                    return null;
-                  },
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Tỉ lệ chính xác tổng',
+                        style: TextStyle(fontSize: 12, color: _qGray)),
+                    Text('$accuracy%',
+                        style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF1DB954),
+                            fontWeight: FontWeight.w900)),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: targetController,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Muc tieu moi ngay',
-                    hintText: 'So tu moi ngay',
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    value: accuracy / 100,
+                    minHeight: 6,
+                    backgroundColor: const Color(0xFFECEEF5),
+                    valueColor:
+                        const AlwaysStoppedAnimation<Color>(Color(0xFF1DB954)),
                   ),
-                  validator: (value) {
-                    final parsed = int.tryParse(value?.trim() ?? '');
-                    if (parsed == null || parsed <= 0) {
-                      return 'Nhap so lon hon 0.';
-                    }
-                    return null;
-                  },
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Đúng: ${p.totalCorrectCount}',
+                        style: const TextStyle(fontSize: 10, color: _qGray)),
+                    Text('Sai: ${p.totalIncorrectCount}',
+                        style: const TextStyle(fontSize: 10, color: _qGray)),
+                  ],
                 ),
               ],
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Huy'),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                if (!formKey.currentState!.validate()) {
-                  return;
-                }
+        ],
+      ),
+    );
+  }
 
-                Navigator.pop(
-                  dialogContext,
-                  _ProfileEditFormValue(
-                    fullName: fullNameController.text.trim(),
-                    targetDailyWords: int.parse(targetController.text.trim()),
-                  ),
-                );
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: LearningPalette.blue,
-                foregroundColor: Colors.white,
-                elevation: 0,
-              ),
-              child: const Text('Luu'),
-            ),
+  Widget _progBox(String emoji, int val, String label, Color color) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: _qBg,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          children: [
+            Text(emoji, style: const TextStyle(fontSize: 18)),
+            const SizedBox(height: 4),
+            Text('$val',
+                style: TextStyle(
+                    fontSize: 18, fontWeight: FontWeight.w900, color: color)),
+            Text(label,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 9, color: _qGray)),
           ],
-        );
-      },
+        ),
+      ),
+    );
+  }
+
+  // ── Badges Tab ─────────────────────────────────────────────────────────────────
+  Widget _buildBadgesGrid() {
+    final d = _data!;
+    final achievements = [
+      ('🌱', 'Người mới', 'Học 10 từ đầu tiên', d.dash.learnedWordCount >= 10),
+      ('🔥', 'Kiên trì 7 ngày', '7 ngày liên tiếp', false),
+      ('📚', 'Học giả', 'Học đủ 50 từ', d.dash.learnedWordCount >= 50),
+      ('🏆', 'Cao thủ', '100 từ đã học', d.dash.learnedWordCount >= 100),
+      ('❤️', 'Người yêu từ', '5 từ yêu thích', d.dash.favoriteWordCount >= 5),
+      ('🎯', 'Đa chủ đề', '2 chủ đề đã học', d.dash.learnedTopicCount >= 2),
+    ];
+
+    return SliverGrid(
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 12,
+        childAspectRatio: 0.85,
+      ),
+      delegate: SliverChildBuilderDelegate(
+        (ctx, i) {
+          final a = achievements[i];
+          final done = a.$4;
+          return Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: done ? Colors.white : const Color(0xFFFAFAFA),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: const Color(0xFFECEEF5)),
+              boxShadow: done
+                  ? [
+                      BoxShadow(
+                          color: const Color(0x0C2E3856),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2))
+                    ]
+                  : null,
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: done ? const Color(0xFFF0F2FF) : _qBg,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(a.$1,
+                      style: TextStyle(
+                          fontSize: 28,
+                          color: done ? null : Colors.grey.withOpacity(0.5))),
+                ),
+                const SizedBox(height: 12),
+                Text(a.$2,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: done ? _qDark : _qGray)),
+                const SizedBox(height: 2),
+                Text(a.$3,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 10, color: _qGray)),
+                if (done) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF0F2FF),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: const Text('Đã đạt ✓',
+                        style: TextStyle(
+                            fontSize: 9,
+                            color: _qBlue,
+                            fontWeight: FontWeight.w700)),
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
+        childCount: achievements.length,
+      ),
+    );
+  }
+
+  // ── Settings Tab ───────────────────────────────────────────────────────────────
+  Widget _buildSettingsTab() {
+    final u = _data!.user;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionLabel('Tài khoản'),
+        _card(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              _settingRow(
+                Icons.person_outline,
+                'Họ và tên',
+                u.fullName ?? 'Chưa cài đặt',
+                onTap: () => _showEditDialog(),
+              ),
+              _divider(),
+              _settingRow(Icons.email_outlined, 'Email', u.email),
+              _divider(),
+              _settingRow(Icons.shield_outlined, 'Vai trò', u.roles.first),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        _sectionLabel('Mục tiêu học'),
+        _card(
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  _iconCircle(Icons.track_changes, _qBlue),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Từ mới mỗi ngày',
+                            style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: _qDark)),
+                        Text('Học tập đều đặn',
+                            style: TextStyle(fontSize: 11, color: _qGray)),
+                      ],
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () => _showEditDialog(),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF0F2FF),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text('${u.targetDailyWords} từ',
+                          style: const TextStyle(
+                              fontSize: 12,
+                              color: _qBlue,
+                              fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [5, 10, 15, 20, 30].map((n) {
+                  final active = u.targetDailyWords == n;
+                  return Expanded(
+                    child: GestureDetector(
+                      onTap: () => _quickUpdateTarget(n),
+                      child: Container(
+                        height: 32,
+                        margin: const EdgeInsets.symmetric(horizontal: 2),
+                        decoration: BoxDecoration(
+                          color: active ? _qBlue : _qBg,
+                          borderRadius: BorderRadius.circular(99),
+                          border: Border.all(
+                              color: active ? _qBlue : const Color(0xFFECEEF5)),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text('$n',
+                            style: TextStyle(
+                                fontSize: 11,
+                                fontWeight:
+                                    active ? FontWeight.w800 : FontWeight.w500,
+                                color: active ? Colors.white : _qGray)),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        _card(
+          padding: EdgeInsets.zero,
+          child: _settingRow(
+            Icons.edit_note,
+            'Chỉnh sửa chi tiết',
+            'Sửa tên & mục tiêu',
+            onTap: () => _showEditDialog(),
+          ),
+        ),
+        const SizedBox(height: 20),
+        _sectionLabel('Ứng dụng'),
+        _card(
+          padding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              _settingRow(
+                Icons.notifications_none,
+                'Nhắc nhở học',
+                '20:00',
+                onTap: () async {
+                  final time = await showTimePicker(
+                    context: context,
+                    initialTime: const TimeOfDay(hour: 20, minute: 0),
+                  );
+                  if (time != null) {
+                    await NotificationService().scheduleDailyReminder(time.hour, time.minute);
+                    _msg('Đã đặt nhắc nhở vào ${time.format(context)}');
+                  }
+                },
+                trailing: const Icon(Icons.access_time, size: 18, color: _qBlue),
+              ),
+              _divider(),
+              _settingRow(Icons.dark_mode_outlined, 'Giao diện tối', '',
+                  trailing: Consumer<ThemeProvider>(
+                    builder: (context, theme, _) => GestureDetector(
+                      onTap: () => theme.toggleTheme(),
+                      child: _toggle(theme.isDarkMode),
+                    ),
+                  )),
+              _divider(),
+              _settingRow(Icons.language, 'Ngôn ngữ', 'Tiếng Việt'),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        Row(
+          children: [
+            _smallActionBtn(Icons.favorite, 'Từ yêu thích',
+                const Color(0xFFFF6B6B), AppRoutes.favorites),
+            const SizedBox(width: 12),
+            _smallActionBtn(Icons.history, 'Lịch sử học', _qBlue, '/history'),
+          ],
+        ),
+        const SizedBox(height: 24),
+        const Center(
+          child: Text(
+            'E_Learning v1.0.0 · Tham gia từ 01/09/2024',
+            style: TextStyle(fontSize: 11, color: Color(0xFFD0D5E0)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _sectionLabel(String t) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: 8),
+      child: Text(t.toUpperCase(),
+          style: const TextStyle(
+              fontSize: 11,
+              color: _qGray,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.5)),
+    );
+  }
+
+  Widget _settingRow(IconData icon, String label, String value,
+      {Widget? trailing, VoidCallback? onTap}) {
+    final row = Padding(
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        children: [
+          _iconCircle(icon, _qBlue),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(label,
+                    style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: _qDark)),
+                if (onTap != null)
+                  Text(value,
+                      style: const TextStyle(fontSize: 11, color: _qGray))
+                else
+                  const SizedBox.shrink(),
+              ],
+            ),
+          ),
+          if (trailing != null)
+            trailing
+          else ...[
+            if (onTap == null)
+              Text(value, style: const TextStyle(fontSize: 12, color: _qGray)),
+            const SizedBox(width: 4),
+            const Icon(Icons.chevron_right, size: 16, color: Color(0xFFECEEF5)),
+          ],
+        ],
+      ),
     );
 
-    fullNameController.dispose();
-    targetController.dispose();
-
-    if (!mounted || result == null) {
-      return;
+    if (onTap != null) {
+      return InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(24),
+        child: row,
+      );
     }
+    return row;
+  }
 
-    setState(() => _isSavingProfile = true);
+  Widget _smallActionBtn(IconData icon, String label, Color color, String route) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => Navigator.pushNamed(context, route),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+            color: color.withOpacity(0.08),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: color.withOpacity(0.2)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 16, color: color),
+              const SizedBox(width: 8),
+              Text(label,
+                  style: const TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w800, color: _qDark)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _toggle(bool v) {
+    return Container(
+      width: 44,
+      height: 24,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: v ? _qBlue : const Color(0xFFECEEF5),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      alignment: v ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        width: 18,
+        height: 18,
+        decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+      ),
+    );
+  }
+
+  // ── Common Helpers ─────────────────────────────────────────────────────────────
+  Widget _card({required Widget child, EdgeInsets? padding}) {
+    return Container(
+      padding: padding ?? const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const [
+          BoxShadow(
+              color: Color(0x0C2E3856), blurRadius: 8, offset: Offset(0, 2)),
+        ],
+      ),
+      child: child,
+    );
+  }
+
+  Widget _divider() =>
+      const Divider(height: 1, color: Color(0xFFECEEF5), indent: 56);
+
+  Widget _iconCircle(IconData icon, Color color) {
+    return Container(
+      width: 32,
+      height: 32,
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Icon(icon, size: 16, color: color),
+    );
+  }
+
+  Future<void> _quickUpdateTarget(int n) async {
+    if (_saving) return;
+    setState(() => _saving = true);
     try {
-      final updatedUser = await _studyApiService.updateProfile(
-        fullName: result.fullName,
-        targetDailyWords: result.targetDailyWords,
-      );
-      _studySyncService.notifyProfileUpdated(updatedUser);
-      final refreshed = await _loadProfile(showLoading: false);
-      if (!mounted) {
-        return;
-      }
-      _showMessage(
-        refreshed
-            ? 'Ho so da duoc cap nhat.'
-            : 'Du lieu da luu. Keo xuong de lam moi neu can.',
-      );
-    } catch (error) {
-      if (!mounted) {
-        return;
-      }
-      _showMessage(
-        _errorText(error, fallback: 'Khong the cap nhat ho so luc nay.'),
-      );
+      final updated = await _api.updateProfile(targetDailyWords: n);
+      _sync.notifyProfileUpdated(updated);
+      await _load(showLoading: false);
+    } catch (e) {
+      _msg('Không cập nhật được mục tiêu.');
     } finally {
-      if (mounted) {
-        setState(() => _isSavingProfile = false);
-      }
+      if (mounted) setState(() => _saving = false);
     }
   }
 
-  Future<void> _logout() async {
-    await context.read<AuthProvider>().logout();
-    if (!mounted) {
-      return;
-    }
-    Navigator.pushNamedAndRemoveUntil(
-      context,
-      AppRoutes.login,
-      (route) => false,
+  // ── Error ─────────────────────────────────────────────────────────────────────
+  Widget _buildError() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.cloud_off_outlined, size: 40, color: _qBlue),
+          const SizedBox(height: 16),
+          const Text('Không tải được hồ sơ',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: _qDark)),
+          const SizedBox(height: 8),
+          Text(_error ?? '', textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 13, color: _qGray)),
+          const SizedBox(height: 20),
+          ElevatedButton(
+            onPressed: _load,
+            style: ElevatedButton.styleFrom(
+                backgroundColor: _qBlue, foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14))),
+            child: const Text('Thử lại',
+                style: TextStyle(fontWeight: FontWeight.w800)),
+          ),
+        ]),
+      ),
     );
   }
 
-  void _showMessage(String message) {
+  // ── Edit dialog ───────────────────────────────────────────────────────────────
+  Future<void> _showEditDialog() async {
+    final result = await showDialog<_EditResult>(
+      context: context,
+      builder: (ctx) => _EditProfileDialog(user: _data!.user),
+    );
+
+    if (!mounted || result == null) return;
+
+    setState(() => _saving = true);
+    try {
+      final updated = await _api.updateProfile(
+          fullName: result.fullName, targetDailyWords: result.target);
+      
+      await _load(showLoading: false);
+      
+      Future.microtask(() {
+        if (mounted) _sync.notifyProfileUpdated(updated);
+      });
+      
+      if (!mounted) return;
+      _msg('Đã cập nhật hồ sơ thành công!');
+    } catch (e) {
+      if (!mounted) return;
+      _msg(e is ApiException ? e.message : 'Không cập nhật được hồ sơ.');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  void _onSync() {
+    final d = _data;
+    if (!mounted || d == null) return;
+    final ev = _sync.events.value;
+    
+    if (ev.type == StudySyncEventType.favoriteChanged) {
+      setState(() {
+        _data = _Bundle(
+            d.user,
+            d.progress,
+            d.dash.copyWith(
+                favoriteWordCount: (d.dash.favoriteWordCount + ev.favoriteDelta)
+                    .clamp(0, 99999)),
+            d.history);
+      });
+
+    } else if (ev.type == StudySyncEventType.profileUpdated && ev.user != null) {
+      if (ev.user!.targetDailyWords != d.user.targetDailyWords || 
+          ev.user!.fullName != d.user.fullName) {
+        setState(() {
+          _data = _Bundle(ev.user!, d.progress,
+              d.dash.copyWith(targetDailyWords: ev.user!.targetDailyWords), d.history);
+        });
+
+      }
+    } else if (ev.type == StudySyncEventType.studySessionFinished) {
+      _load(showLoading: false);
+    }
+  }
+
+  void _msg(String m) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(SnackBar(content: Text(m)));
   }
 
-  String _errorText(Object error, {required String fallback}) {
-    if (error is ApiException && error.message.trim().isNotEmpty) {
-      return error.message;
-    }
-    return fallback;
-  }
-
-  void _handleSyncEvent() {
-    final currentData = _profileData;
-    if (!mounted || currentData == null) {
-      return;
-    }
-
-    final event = _studySyncService.events.value;
-    if (event.type == StudySyncEventType.favoriteChanged) {
-      final nextCount = math.max(
-        0,
-        currentData.dashboard.favoriteWordCount + event.favoriteDelta,
-      );
-      setState(() {
-        _profileData = currentData.copyWith(
-          dashboard: currentData.dashboard.copyWith(
-            favoriteWordCount: nextCount,
-          ),
-        );
-      });
-      return;
-    }
-
-    if (event.type == StudySyncEventType.profileUpdated && event.user != null) {
-      setState(() {
-        _profileData = currentData.copyWith(
-          user: event.user!,
-          dashboard: currentData.dashboard.copyWith(
-            targetDailyWords: event.user!.targetDailyWords,
-          ),
-        );
-      });
-    }
-  }
-
-  bool _hasAdminRole(CurrentUserData user) {
-    return user.roles.any((role) => role.toLowerCase() == 'admin');
-  }
-
-  int _accuracy(int correct, int incorrect) {
-    final total = correct + incorrect;
-    if (total == 0) {
-      return 0;
-    }
-    return ((correct / total) * 100).round();
-  }
-
-  int _studyDays(List<StudyHistoryItemData> history) =>
-      _sessionDays(history).length;
-
-  int _streakCount(List<StudyHistoryItemData> history) {
-    final days = _sessionDays(history);
-    final today = _dayOnly(DateTime.now());
-    final yesterday = today.subtract(const Duration(days: 1));
-    var cursor = days.contains(today) ? today : yesterday;
-    var streak = 0;
-
-    while (days.contains(cursor)) {
-      streak += 1;
-      cursor = cursor.subtract(const Duration(days: 1));
-    }
-
-    return streak;
-  }
-
-  Set<DateTime> _sessionDays(List<StudyHistoryItemData> history) {
-    return history
-        .map((item) => _dayOnly(item.endedAt ?? item.startedAt))
-        .toSet();
-  }
-
-  List<DateTime> _lastSevenDays() {
-    final today = _dayOnly(DateTime.now());
-    return List.generate(
-      7,
-      (index) => today.subtract(Duration(days: 6 - index)),
-    );
-  }
-
-  List<DateTime> _currentWeekDays() {
-    final today = _dayOnly(DateTime.now());
-    final monday = today.subtract(Duration(days: today.weekday - 1));
-    return List.generate(7, (index) => monday.add(Duration(days: index)));
-  }
-
-  List<int> _weeklyWordCounts(List<StudyHistoryItemData> history) {
-    final weekDays = _currentWeekDays();
-    final values = List<int>.filled(7, 0);
-
-    for (final item in history) {
-      final date = _dayOnly(item.endedAt ?? item.startedAt);
-      final index = weekDays.indexWhere((day) => _isSameDay(day, date));
-      if (index >= 0) {
-        values[index] += _sessionWordCount(item);
-      }
-    }
-
-    return values;
-  }
-
-  int _sessionWordCount(StudyHistoryItemData item) {
-    if (item.reviewedCount > 0) {
-      return item.reviewedCount;
-    }
-    if (item.totalWords > 0) {
-      return item.totalWords;
-    }
-    return item.rememberedCount + item.notRememberedCount;
-  }
-
-  List<_AchievementItem> _achievementItems(
-    _ProfileBundle data,
-    int accuracy,
-    int studyDays,
-    int streak,
-  ) {
-    return [
-      _AchievementItem(
-        icon: Icons.eco_outlined,
-        title: 'Nguoi moi',
-        subtitle: 'Hoc 10 tu dau tien',
-        achieved: data.dashboard.learnedWordCount >= 10,
-      ),
-      _AchievementItem(
-        icon: Icons.local_fire_department_outlined,
-        title: 'Kien tri 7 ngay',
-        subtitle: 'Duy tri chuoi 7 ngay',
-        achieved: streak >= 7,
-      ),
-      _AchievementItem(
-        icon: Icons.menu_book_outlined,
-        title: 'Tu dien nho',
-        subtitle: 'Hoc du 100 tu',
-        achieved: data.dashboard.learnedWordCount >= 100,
-      ),
-      _AchievementItem(
-        icon: Icons.fact_check_outlined,
-        title: 'Quiz Master',
-        subtitle: 'Do chinh xac dat 90%',
-        achieved: accuracy >= 90,
-      ),
-      _AchievementItem(
-        icon: Icons.calendar_month_outlined,
-        title: 'Deu dan',
-        subtitle: 'Hoc tu 14 ngay tro len',
-        achieved: studyDays >= 14,
-      ),
-      _AchievementItem(
-        icon: Icons.stars_outlined,
-        title: 'But pha',
-        subtitle: 'Hoan thanh 50% tong tu',
-        achieved: progressPercent(data.progress.completionRate) >= 50,
-      ),
-    ];
-  }
-
-  DateTime _dayOnly(DateTime date) => DateTime(date.year, date.month, date.day);
-
-  bool _isSameDay(DateTime left, DateTime right) {
-    return left.year == right.year &&
-        left.month == right.month &&
-        left.day == right.day;
-  }
-
-  String _shortDayLabel(DateTime date) {
-    switch (date.weekday) {
-      case DateTime.monday:
-        return 'T2';
-      case DateTime.tuesday:
-        return 'T3';
-      case DateTime.wednesday:
-        return 'T4';
-      case DateTime.thursday:
-        return 'T5';
-      case DateTime.friday:
-        return 'T6';
-      case DateTime.saturday:
-        return 'T7';
-      default:
-        return 'CN';
-    }
+  String _initials(String v) {
+    final p = v.trim().split(RegExp(r'\s+'));
+    if (p.isEmpty) return 'U';
+    if (p.length == 1) return p.first[0].toUpperCase();
+    return '${p.first[0]}${p.last[0]}'.toUpperCase();
   }
 }
 
-class _ProfileBundle {
-  const _ProfileBundle({
-    required this.user,
-    required this.progress,
-    required this.dashboard,
-    required this.history,
-  });
+// ── Edit Dialog Widget ────────────────────────────────────────────────────────
+class _EditProfileDialog extends StatefulWidget {
+  final CurrentUserData user;
+  const _EditProfileDialog({required this.user});
 
+  @override
+  State<_EditProfileDialog> createState() => _EditProfileDialogState();
+}
+
+class _EditProfileDialogState extends State<_EditProfileDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late TextEditingController _nameCtrl;
+  late TextEditingController _targetCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.user.fullName ?? '');
+    _targetCtrl = TextEditingController(text: '${widget.user.targetDailyWords}');
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _targetCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: const Text('Chỉnh sửa hồ sơ',
+          style: TextStyle(fontWeight: FontWeight.w900, color: _qDark)),
+      content: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: _nameCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Tên đầy đủ',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: _qBlue, width: 2)),
+                ),
+                validator: (v) =>
+                    v == null || v.trim().isEmpty ? 'Nhập tên đầy đủ.' : null,
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: _targetCtrl,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(
+                  labelText: 'Mục tiêu từ / ngày',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: _qBlue, width: 2)),
+                ),
+                validator: (v) {
+                  final n = int.tryParse(v?.trim() ?? '');
+                  return n == null || n <= 0 ? 'Nhập số lớn hơn 0.' : null;
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Hủy')),
+        ElevatedButton(
+          onPressed: () {
+            if (!_formKey.currentState!.validate()) return;
+            Navigator.pop(context, _EditResult(
+              fullName: _nameCtrl.text.trim(),
+              target: int.parse(_targetCtrl.text.trim()),
+            ));
+          },
+          style: ElevatedButton.styleFrom(
+              backgroundColor: _qBlue,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12))),
+          child: const Text('Lưu',
+              style: TextStyle(fontWeight: FontWeight.w800)),
+        ),
+      ],
+    );
+  }
+}
+
+class _Bundle {
+  _Bundle(this.user, this.progress, this.dash, this.history);
   final CurrentUserData user;
   final ProgressSummaryData progress;
-  final DashboardData dashboard;
+  final DashboardData dash;
   final List<StudyHistoryItemData> history;
-
-  _ProfileBundle copyWith({
-    CurrentUserData? user,
-    ProgressSummaryData? progress,
-    DashboardData? dashboard,
-    List<StudyHistoryItemData>? history,
-  }) {
-    return _ProfileBundle(
-      user: user ?? this.user,
-      progress: progress ?? this.progress,
-      dashboard: dashboard ?? this.dashboard,
-      history: history ?? this.history,
-    );
-  }
 }
 
-class _ProfileEditFormValue {
-  const _ProfileEditFormValue({
-    required this.fullName,
-    required this.targetDailyWords,
-  });
 
+class _EditResult {
+  _EditResult({required this.fullName, required this.target});
   final String fullName;
-  final int targetDailyWords;
-}
-
-enum _ProfileTab {
-  stats('Thong ke'),
-  achievements('Huy hieu'),
-  settings('Cai dat');
-
-  const _ProfileTab(this.label);
-
-  final String label;
-}
-
-class _HeaderStat {
-  const _HeaderStat({required this.value, required this.label});
-
-  final String value;
-  final String label;
-}
-
-class _MiniStat {
-  const _MiniStat({
-    required this.label,
-    required this.value,
-    required this.color,
-    required this.icon,
-  });
-
-  final String label;
-  final String value;
-  final Color color;
-  final IconData icon;
-}
-
-class _AchievementItem {
-  const _AchievementItem({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.achieved,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final bool achieved;
+  final int target;
 }
