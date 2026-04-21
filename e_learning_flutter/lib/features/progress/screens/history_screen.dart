@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/models/api_models.dart';
 import '../../../core/services/study_api_service.dart';
+import '../../../core/widgets/app_bottom_nav.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
@@ -28,12 +29,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF6F7FB),
+      bottomNavigationBar: const AppBottomNav(activeIndex: 3),
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         foregroundColor: qDark,
         elevation: 0,
         title: const Text(
-          'Recent activity',
+          'Lịch sử học tập',
           style: TextStyle(
             color: qDark,
             fontSize: 20,
@@ -46,7 +48,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           future: _historyFuture,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
+              return const Center(child: CircularProgressIndicator(color: qBlue));
             }
 
             if (snapshot.hasError || !snapshot.hasData) {
@@ -71,6 +73,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       history.length;
 
             return RefreshIndicator(
+              color: qBlue,
               onRefresh: () async {
                 final future = _studyApiService.getStudyHistory();
                 setState(() => _historyFuture = future);
@@ -84,21 +87,28 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(24),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.04),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
                     ),
                     child: Row(
                       children: [
                         Expanded(
-                          child: _metric('${history.length}', 'sessions'),
+                          child: _metric('${history.length}', 'phiên học'),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: _metric('$totalReviewed', 'reviewed words'),
+                          child: _metric('$totalReviewed', 'từ đã học'),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
                           child: _metric(
                             '${(averageCompletion * 100).round()}%',
-                            'avg completion',
+                            'trung bình',
                           ),
                         ),
                       ],

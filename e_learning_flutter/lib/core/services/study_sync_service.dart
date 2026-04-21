@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/api_models.dart';
 
-enum StudySyncEventType { idle, favoriteChanged, profileUpdated }
+enum StudySyncEventType { idle, favoriteChanged, profileUpdated, studySessionFinished }
 
 class StudySyncEvent {
   const StudySyncEvent._({
@@ -35,6 +35,14 @@ class StudySyncEvent {
          type: StudySyncEventType.profileUpdated,
          user: user,
        );
+
+  const StudySyncEvent.studySessionFinished({
+    required int revision,
+  }) : this._(
+         revision: revision,
+         type: StudySyncEventType.studySessionFinished,
+       );
+
 
   final int revision;
   final StudySyncEventType type;
@@ -80,4 +88,12 @@ class StudySyncService {
       user: user,
     );
   }
+
+  void notifyStudySessionFinished() {
+    _revision += 1;
+    events.value = StudySyncEvent.studySessionFinished(
+      revision: _revision,
+    );
+  }
 }
+

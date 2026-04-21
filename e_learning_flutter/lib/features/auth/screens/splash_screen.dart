@@ -24,11 +24,9 @@ class _SplashScreenState extends State<SplashScreen> {
 
     if (!mounted) return;
 
-    if (hasSession) {
-      Navigator.pushReplacementNamed(context, AppRoutes.home);
-    } else {
-      Navigator.pushReplacementNamed(context, AppRoutes.login);
-    }
+    if (!mounted) return;
+
+    Navigator.pushReplacementNamed(context, AppRoutes.home);
   }
 
   @override

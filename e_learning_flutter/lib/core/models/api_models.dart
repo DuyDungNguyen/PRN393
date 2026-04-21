@@ -266,6 +266,8 @@ class DashboardData {
     required this.targetDailyWords,
     required this.todayStudiedWordCount,
     required this.dailyProgressPercent,
+    required this.totalStudyDays,
+    required this.streakCount,
     required this.latestQuiz,
   });
 
@@ -275,6 +277,8 @@ class DashboardData {
       favoriteWordCount = 0,
       todayStudiedWordCount = 0,
       dailyProgressPercent = 0,
+      totalStudyDays = 0,
+      streakCount = 0,
       latestQuiz = null;
 
   final int learnedTopicCount;
@@ -283,6 +287,8 @@ class DashboardData {
   final int targetDailyWords;
   final int todayStudiedWordCount;
   final int dailyProgressPercent;
+  final int totalStudyDays;
+  final int streakCount;
   final LatestQuizResultData? latestQuiz;
 
   DashboardData copyWith({
@@ -292,6 +298,8 @@ class DashboardData {
     int? targetDailyWords,
     int? todayStudiedWordCount,
     int? dailyProgressPercent,
+    int? totalStudyDays,
+    int? streakCount,
     LatestQuizResultData? latestQuiz,
   }) {
     return DashboardData(
@@ -302,6 +310,8 @@ class DashboardData {
       todayStudiedWordCount:
           todayStudiedWordCount ?? this.todayStudiedWordCount,
       dailyProgressPercent: dailyProgressPercent ?? this.dailyProgressPercent,
+      totalStudyDays: totalStudyDays ?? this.totalStudyDays,
+      streakCount: streakCount ?? this.streakCount,
       latestQuiz: latestQuiz ?? this.latestQuiz,
     );
   }
@@ -314,6 +324,8 @@ class DashboardData {
       targetDailyWords: _asInt(json['targetDailyWords']),
       todayStudiedWordCount: _asInt(json['todayStudiedWordCount']),
       dailyProgressPercent: _asInt(json['dailyProgressPercent']),
+      totalStudyDays: _asInt(json['totalStudyDays']),
+      streakCount: _asInt(json['streakCount']),
       latestQuiz: json['latestQuiz'] is Map<String, dynamic>
           ? LatestQuizResultData.fromJson(
               json['latestQuiz'] as Map<String, dynamic>,

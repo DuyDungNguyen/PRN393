@@ -10,11 +10,21 @@ import 'features/profile/providers/profile_provider.dart';
 import 'features/quiz/providers/quiz_provider.dart';
 import 'features/flashcard/providers/flashcard_provider.dart';
 import 'features/progress/providers/progress_provider.dart';
+import 'core/theme/theme_provider.dart';
+import 'core/services/notification_service.dart';
 
-void main() {
+void main() async {
+  try {
+    WidgetsFlutterBinding.ensureInitialized();
+    await NotificationService().init();
+  } catch (e) {
+    debugPrint("Notification Initialization Error: $e");
+  }
+  
   runApp(
     MultiProvider(
       providers: [
+        ChangeNotifierProvider(create: (_) => ThemeProvider()),
         ChangeNotifierProvider(create: (_) => AuthProvider()),
         ChangeNotifierProvider(create: (_) => TopicProvider()),
         ChangeNotifierProvider(create: (_) => VocabularyProvider()),

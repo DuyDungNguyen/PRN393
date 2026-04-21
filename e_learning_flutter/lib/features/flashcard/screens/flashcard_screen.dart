@@ -32,11 +32,21 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
   final Set<String> _favoriteWordIds = <String>{};
   final Set<String> _favoriteLoadingIds = <String>{};
 
+  late final PageController _pageController;
+
   @override
   void initState() {
     super.initState();
+    _pageController = PageController();
     _startSession();
   }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -84,7 +94,6 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
       return _buildEmptyState();
     }
 
-    final card = session.words[_currentIndex];
     final progress = (_currentIndex + 1) / session.words.length;
 
     return Column(
@@ -96,7 +105,7 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(999),
                 child: LinearProgressIndicator(
-                  minHeight: 10,
+                  minHeight: 8,
                   value: progress,
                   backgroundColor: const Color(0xFFECEEF5),
                   valueColor: const AlwaysStoppedAnimation<Color>(qBlue),
@@ -118,13 +127,13 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
         Row(
           children: [
             _miniStat(
-              'Remembered',
+              'Đã thuộc',
               '$_rememberedCount',
               const Color(0xFF1DB954),
             ),
             const SizedBox(width: 10),
             _miniStat(
-              'Review again',
+              'Cần xem lại',
               '$_notRememberedCount',
               const Color(0xFFFF6B6B),
             ),
@@ -132,95 +141,19 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
         ),
         const SizedBox(height: 18),
         Expanded(
-          child: GestureDetector(
-            onTap: () => setState(() => _showBack = !_showBack),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 220),
-              width: double.infinity,
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(28),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF0F2FF),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          _showBack ? 'Meaning' : 'Word',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: qBlue,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                      ),
-                      const Spacer(),
-                      _favoriteButton(
-                        wordId: card.wordId,
-                        label: card.wordText,
-                      ),
-                      const SizedBox(width: 10),
-                      const Icon(
-                        Icons.touch_app_outlined,
-                        size: 18,
-                        color: qGray,
-                      ),
-                    ],
-                  ),
-                  const Spacer(),
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 180),
-                    child: Text(
-                      _showBack ? card.meaning : card.wordText,
-                      key: ValueKey<bool>(_showBack),
-                      style: const TextStyle(
-                        fontSize: 30,
-                        height: 1.2,
-                        color: qDark,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    _showBack
-                        ? (card.exampleSentence?.trim().isNotEmpty == true
-                              ? card.exampleSentence!
-                              : 'No example sentence available.')
-                        : 'Tap the card to reveal the meaning.',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: qGray,
-                      height: 1.5,
-                    ),
-                  ),
-                  const Spacer(),
-                  if (card.partOfSpeech?.trim().isNotEmpty == true ||
-                      card.phonetic?.trim().isNotEmpty == true)
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        if (card.partOfSpeech?.trim().isNotEmpty == true)
-                          _tag(card.partOfSpeech!),
-                        if (card.phonetic?.trim().isNotEmpty == true)
-                          _tag(card.phonetic!),
-                      ],
-                    ),
-                ],
-              ),
-            ),
+          child: PageView.builder(
+            controller: _pageController,
+            physics: const NeverScrollableScrollPhysics(), // Force using buttons
+            itemCount: session.words.length,
+            itemBuilder: (context, index) {
+              final card = session.words[index];
+              return AnimatedBuilder(
+                animation: _pageController,
+                builder: (context, child) {
+                  return _buildCard(card);
+                },
+              );
+            },
           ),
         ),
         const SizedBox(height: 16),
@@ -232,17 +165,18 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
                 : () => setState(() => _showBack = !_showBack),
             style: OutlinedButton.styleFrom(
               minimumSize: const Size.fromHeight(54),
+              side: BorderSide(color: qBlue.withOpacity(0.3), width: 2),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(16),
               ),
             ),
             child: Text(
-              _showBack ? 'Show word' : 'Reveal meaning',
-              style: const TextStyle(fontWeight: FontWeight.w800),
+              _showBack ? 'Xem từ vựng' : 'Lật xem nghĩa',
+              style: const TextStyle(fontWeight: FontWeight.w800, color: qBlue),
             ),
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
@@ -253,58 +187,188 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFFFFF2F2),
                   foregroundColor: const Color(0xFFFF6B6B),
-                  minimumSize: const Size.fromHeight(54),
+                  minimumSize: const Size.fromHeight(58),
                   elevation: 0,
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(18),
                   ),
                 ),
                 child: _submitting
                     ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2.5),
                       )
-                    : const Text(
-                        'Review again',
-                        style: TextStyle(fontWeight: FontWeight.w800),
+                    : const Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.close, size: 20),
+                          Text(
+                            'Chưa thuộc',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                          ),
+                        ],
                       ),
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 14),
             Expanded(
               child: ElevatedButton(
                 onPressed: _submitting || !_showBack
                     ? null
                     : () => _reviewCurrent(true),
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF4255FF),
+                  backgroundColor: qBlue,
                   foregroundColor: Colors.white,
-                  minimumSize: const Size.fromHeight(54),
-                  elevation: 0,
+                  minimumSize: const Size.fromHeight(58),
+                  elevation: 4,
+                  shadowColor: qBlue.withOpacity(0.4),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(18),
                   ),
                 ),
                 child: _submitting
                     ? const SizedBox(
-                        width: 18,
-                        height: 18,
+                        width: 20,
+                        height: 20,
                         child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            Colors.white,
-                          ),
+                          strokeWidth: 2.5,
+                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
                         ),
                       )
-                    : const Text(
-                        'I know this',
-                        style: TextStyle(fontWeight: FontWeight.w800),
+                    : const Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.check, size: 20),
+                          Text(
+                            'Đã thuộc',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                          ),
+                        ],
                       ),
               ),
             ),
           ],
         ),
+      ],
+    );
+  }
+
+  Widget _buildCard(FlashcardWordData card) {
+    return GestureDetector(
+      onTap: () => setState(() => _showBack = !_showBack),
+      child: TweenAnimationBuilder(
+        duration: const Duration(milliseconds: 400),
+        curve: Curves.easeOutBack,
+        tween: Tween<double>(begin: 0, end: _showBack ? 180 : 0),
+        builder: (context, double value, child) {
+          // If value > 90, we are showing the back side
+          final isBack = value > 90;
+          return Transform(
+            transform: Matrix4.identity()
+              ..setEntry(3, 2, 0.001) // perspective
+              ..rotateY(value * 3.1415927 / 180),
+            alignment: Alignment.center,
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(28),
+                boxShadow: [
+                  BoxShadow(
+                    color: qDark.withOpacity(0.08),
+                    blurRadius: 20,
+                    offset: const Offset(0, 10),
+                  ),
+                ],
+              ),
+              child: isBack
+                  ? Transform(
+                      transform: Matrix4.identity()..rotateY(3.1415927),
+                      alignment: Alignment.center,
+                      child: _buildCardContent(card, true),
+                    )
+                  : _buildCardContent(card, false),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildCardContent(FlashcardWordData card, bool showBack) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: showBack ? const Color(0xFFFFF9E6) : const Color(0xFFF0F2FF),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                showBack ? 'Định nghĩa' : 'Thuật ngữ',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: showBack ? const Color(0xFFC8970A) : qBlue,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            const Spacer(),
+            _favoriteButton(wordId: card.wordId, label: card.wordText),
+            const SizedBox(width: 10),
+            const Icon(Icons.flip_camera_android, size: 18, color: qGray),
+          ],
+        ),
+        const Spacer(),
+        Center(
+          child: Column(
+            children: [
+              Text(
+                showBack ? card.meaning : card.wordText,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: showBack ? 24 : 32,
+                  height: 1.2,
+                  color: qDark,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              if (!showBack && card.phonetic?.trim().isNotEmpty == true) ...[
+                const SizedBox(height: 8),
+                Text(
+                  card.phonetic!,
+                  style: const TextStyle(fontSize: 16, color: qBlue, fontWeight: FontWeight.w500),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (showBack)
+          Center(
+            child: Text(
+              card.exampleSentence?.trim().isNotEmpty == true
+                  ? card.exampleSentence!
+                  : 'Không có ví dụ cho từ này.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 14, color: qGray, height: 1.5, fontStyle: FontStyle.italic),
+            ),
+          )
+        else
+          const Center(
+            child: Text(
+              'Chạm vào thẻ để xem nghĩa',
+              style: TextStyle(fontSize: 12, color: qGray),
+            ),
+          ),
+        const Spacer(),
+        if (!showBack && card.partOfSpeech?.trim().isNotEmpty == true)
+          Center(child: _tag(card.partOfSpeech!)),
       ],
     );
   }
@@ -339,7 +403,7 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
               ),
               const SizedBox(height: 18),
               const Text(
-                'Flashcard session finished',
+                'Phiên học kết thúc!',
                 style: TextStyle(
                   fontSize: 24,
                   fontWeight: FontWeight.w900,
@@ -348,7 +412,7 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                'The session was saved to the backend with $percent% completion.',
+                'Kết quả phiên học đã được lưu với tỉ lệ hoàn thành $percent%.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 13, color: qGray, height: 1.5),
               ),
@@ -357,7 +421,7 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
                 children: [
                   Expanded(
                     child: _summaryMetric(
-                      'Remembered',
+                      'Đã thuộc',
                       '${summary.rememberedCount}',
                       const Color(0xFF1DB954),
                     ),
@@ -365,7 +429,7 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: _summaryMetric(
-                      'Review again',
+                      'Cần xem lại',
                       '${summary.notRememberedCount}',
                       const Color(0xFFFF6B6B),
                     ),
@@ -373,13 +437,14 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: _summaryMetric(
-                      'Duration',
+                      'Thời gian',
                       '${summary.durationSeconds}s',
                       const Color(0xFF4255FF),
                     ),
                   ),
                 ],
               ),
+
             ],
           ),
         ),
@@ -396,7 +461,7 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
                   ),
                 ),
                 child: const Text(
-                  'Back to topic',
+                  'Quay lại',
                   style: TextStyle(fontWeight: FontWeight.w800),
                 ),
               ),
@@ -415,12 +480,13 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
                   ),
                 ),
                 child: const Text(
-                  'Restart',
+                  'Học lại',
                   style: TextStyle(fontWeight: FontWeight.w800),
                 ),
               ),
             ),
           ],
+
         ),
       ],
     );
@@ -681,6 +747,8 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
         final summary = await _studyApiService.finishFlashcardSession(
           session.sessionId,
         );
+        StudySyncService.instance.notifyStudySessionFinished();
+
         if (!mounted) {
           return;
         }
@@ -703,6 +771,11 @@ class _FlashcardScreenState extends State<FlashcardScreen> {
         _showBack = false;
         _submitting = false;
       });
+      _pageController.nextPage(
+        duration: const Duration(milliseconds: 500),
+        curve: Curves.easeInOutCubic,
+      );
+
     } catch (e) {
       if (!mounted) {
         return;

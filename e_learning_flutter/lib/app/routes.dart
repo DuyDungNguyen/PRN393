@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../features/admin/screens/admin_screen.dart';
 import '../features/auth/screens/login_screen.dart';
 import '../features/auth/screens/signup_screen.dart';
 import '../features/auth/screens/splash_screen.dart';
@@ -19,6 +20,7 @@ class AppRoutes {
   static const login = '/login';
   static const register = '/register';
   static const home = '/home';
+  static const admin = '/admin';
   static const topics = '/topics';
   static const favorites = '/favorites';
   static const profile = '/profile';
@@ -29,6 +31,7 @@ class AppRoutes {
     login: (_) => const LoginScreen(),
     register: (_) => const RegisterScreen(),
     home: (_) => const HomeScreen(),
+    admin: (_) => const AdminScreen(),
     topics: (_) => const TopicsScreen(),
     favorites: (_) => const FavoritesScreen(),
     profile: (_) => const ProfileScreen(),
