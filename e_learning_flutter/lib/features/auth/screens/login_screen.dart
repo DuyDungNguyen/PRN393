@@ -3,6 +3,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 
 import '../../../app/routes.dart';
+import '../../../core/theme/learning_ui.dart';
 import '../providers/auth_provider.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -13,10 +14,6 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  static const Color qBlue = Color(0xFF4255FF);
-  static const Color qDark = Color(0xFF2E3856);
-  static const Color qGray = Color(0xFF939BB4);
-
   static const String googleSvg = '''
 <svg width="18" height="18" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
   <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
@@ -34,7 +31,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
-
   final FocusNode _emailFocus = FocusNode();
   final FocusNode _passwordFocus = FocusNode();
 
@@ -49,7 +45,6 @@ class _LoginScreenState extends State<LoginScreen> {
   void dispose() {
     _emailFocus.removeListener(_refresh);
     _passwordFocus.removeListener(_refresh);
-
     _emailController.dispose();
     _passwordController.dispose();
     _emailFocus.dispose();
@@ -58,7 +53,9 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   void _refresh() {
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   Future<void> _handleLogin() async {
@@ -66,13 +63,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final password = _passwordController.text;
 
     if (usernameOrEmail.isEmpty || password.isEmpty) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(
-            content: Text('Vui long nhap day du tai khoan va mat khau.'),
-          ),
-        );
+      _showMessage('Vui long nhap day du tai khoan va mat khau.');
       return;
     }
 
@@ -84,18 +75,18 @@ class _LoginScreenState extends State<LoginScreen> {
       password: password,
     );
 
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
 
     if (success) {
       Navigator.pushReplacementNamed(context, AppRoutes.home);
       return;
     }
 
-    final message =
-        authProvider.errorMessage ?? 'Dang nhap that bai. Vui long thu lai.';
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    _showMessage(
+      authProvider.errorMessage ?? 'Dang nhap that bai. Vui long thu lai.',
+    );
   }
 
   @override
@@ -113,57 +104,65 @@ class _LoginScreenState extends State<LoginScreen> {
               _buildTopHeader(),
               Expanded(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(24, 32, 24, 24),
+                  padding: const EdgeInsets.fromLTRB(24, 28, 24, 24),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        'Đăng nhập',
+                        'Dang nhap',
                         style: TextStyle(
-                          fontSize: 22,
+                          fontSize: 26,
                           fontWeight: FontWeight.w900,
-                          color: qDark,
+                          color: LearningPalette.dark,
                         ),
                       ),
-                      const SizedBox(height: 20),
-
-                      const _FieldLabel('Tên người dùng hoặc email'),
                       const SizedBox(height: 6),
+                      const Text(
+                        'Theo doi tien do, bo tu va lich su hoc cua ban ngay trong mot noi.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.5,
+                          color: LearningPalette.gray,
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      const _FieldLabel('Ten nguoi dung hoac email'),
+                      const SizedBox(height: 8),
                       _buildInputField(
                         controller: _emailController,
                         focusNode: _emailFocus,
-                        hintText: 'Nhập email...',
+                        hintText: 'Nhap email hoac username...',
                         obscureText: false,
                         enabled: !isLoading,
                       ),
-
                       const SizedBox(height: 16),
-
-                      const _FieldLabel('Mật khẩu'),
-                      const SizedBox(height: 6),
+                      const _FieldLabel('Mat khau'),
+                      const SizedBox(height: 8),
                       _buildInputField(
                         controller: _passwordController,
                         focusNode: _passwordFocus,
-                        hintText: 'Nhập mật khẩu...',
+                        hintText: 'Nhap mat khau...',
                         obscureText: true,
                         enabled: !isLoading,
                         onSubmitted: (_) => _handleLogin(),
                       ),
-
                       const SizedBox(height: 8),
-
                       Align(
                         alignment: Alignment.centerRight,
                         child: TextButton(
-                          onPressed: () {},
+                          onPressed: () {
+                            _showMessage(
+                              'Tinh nang quen mat khau se duoc them sau.',
+                            );
+                          },
                           style: TextButton.styleFrom(
-                            foregroundColor: qBlue,
+                            foregroundColor: LearningPalette.blue,
                             padding: EdgeInsets.zero,
                             minimumSize: const Size(0, 0),
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
                           child: const Text(
-                            'Quên mật khẩu?',
+                            'Quen mat khau?',
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
@@ -171,19 +170,17 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                       ),
-
                       const SizedBox(height: 12),
-
                       if (authProvider.errorMessage != null) ...[
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
+                            horizontal: 14,
+                            vertical: 12,
                           ),
                           decoration: BoxDecoration(
                             color: const Color(0xFFFFF1F2),
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(14),
                             border: Border.all(color: const Color(0xFFFDA4AF)),
                           ),
                           child: Text(
@@ -195,22 +192,21 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 14),
                       ],
-
                       SizedBox(
                         width: double.infinity,
-                        height: 50,
+                        height: 52,
                         child: ElevatedButton(
                           onPressed: isLoading ? null : _handleLogin,
                           style: ElevatedButton.styleFrom(
                             backgroundColor: isLoading
                                 ? const Color(0xFF9BA7FF)
-                                : qBlue,
+                                : LearningPalette.blue,
                             foregroundColor: Colors.white,
                             elevation: 0,
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(12),
                             ),
                           ),
                           child: isLoading
@@ -225,7 +221,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ),
                                 )
                               : const Text(
-                                  'Đăng nhập',
+                                  'Dang nhap',
                                   style: TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w800,
@@ -233,74 +229,75 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                         ),
                       ),
-
-                      const SizedBox(height: 20),
-
+                      const SizedBox(height: 22),
                       Row(
                         children: [
-                          Expanded(
-                            child: Container(
-                              height: 1,
-                              color: const Color(0xFFECEEF5),
-                            ),
+                          const Expanded(
+                            child: Divider(color: LearningPalette.border),
                           ),
-                          const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 12),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
                             child: Text(
-                              'HOẶC',
+                              'HOAC',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: qGray,
-                                fontWeight: FontWeight.w600,
+                                color: LearningPalette.gray.withValues(
+                                  alpha: 0.95,
+                                ),
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                           ),
-                          Expanded(
-                            child: Container(
-                              height: 1,
-                              color: const Color(0xFFECEEF5),
-                            ),
+                          const Expanded(
+                            child: Divider(color: LearningPalette.border),
                           ),
                         ],
                       ),
-
-                      const SizedBox(height: 20),
-
+                      const SizedBox(height: 22),
                       _buildSocialButton(
-                        label: 'Tiếp tục với Google',
+                        label: 'Tiep tuc voi Google',
                         icon: SvgPicture.string(
                           googleSvg,
                           width: 18,
                           height: 18,
                         ),
-                        onTap: () {},
+                        onTap: () {
+                          _showMessage(
+                            'Dang nhap bang Google chua duoc ket noi.',
+                          );
+                        },
                       ),
                       const SizedBox(height: 12),
                       _buildSocialButton(
-                        label: 'Tiếp tục với Facebook',
+                        label: 'Tiep tuc voi Facebook',
                         icon: SvgPicture.string(
                           facebookSvg,
                           width: 18,
                           height: 18,
                         ),
-                        onTap: () {},
+                        onTap: () {
+                          _showMessage(
+                            'Dang nhap bang Facebook chua duoc ket noi.',
+                          );
+                        },
                       ),
-
-                      const SizedBox(height: 16),
-
+                      const SizedBox(height: 18),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           const Text(
-                            'Chưa có tài khoản?',
-                            style: TextStyle(fontSize: 13, color: qGray),
+                            'Chua co tai khoan?',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: LearningPalette.gray,
+                            ),
                           ),
                           TextButton(
                             onPressed: () {
                               Navigator.pushNamed(context, AppRoutes.register);
                             },
                             style: TextButton.styleFrom(
-                              foregroundColor: qBlue,
+                              foregroundColor: LearningPalette.blue,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 6,
                               ),
@@ -308,7 +305,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
                             child: const Text(
-                              'Đăng ký miễn phí',
+                              'Dang ky mien phi',
                               style: TextStyle(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w800,
@@ -331,18 +328,21 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget _buildTopHeader() {
     return Container(
       width: double.infinity,
-      color: qBlue,
-      padding: const EdgeInsets.fromLTRB(24, 32, 24, 40),
+      padding: const EdgeInsets.fromLTRB(24, 30, 24, 38),
+      decoration: const BoxDecoration(
+        color: LearningPalette.blue,
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(32)),
+      ),
       child: Column(
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Container(
-                width: 36,
-                height: 36,
+                width: 38,
+                height: 38,
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.15),
+                  color: Colors.white.withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 alignment: Alignment.center,
@@ -360,19 +360,20 @@ class _LoginScreenState extends State<LoginScreen> {
                 'uizlet',
                 style: TextStyle(
                   color: Colors.white,
-                  fontSize: 26,
+                  fontSize: 28,
                   fontWeight: FontWeight.w900,
                   letterSpacing: -0.5,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           Text(
-            'Học thông minh hơn',
+            'Hoc thong minh hon',
             style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.7),
+              color: Colors.white.withValues(alpha: 0.72),
               fontSize: 13,
+              fontWeight: FontWeight.w500,
             ),
           ),
         ],
@@ -388,7 +389,7 @@ class _LoginScreenState extends State<LoginScreen> {
     bool enabled = true,
     ValueChanged<String>? onSubmitted,
   }) {
-    final bool isFocused = focusNode.hasFocus;
+    final isFocused = focusNode.hasFocus;
 
     return TextField(
       controller: controller,
@@ -404,7 +405,7 @@ class _LoginScreenState extends State<LoginScreen> {
       style: const TextStyle(
         fontSize: 14,
         fontWeight: FontWeight.w500,
-        color: qDark,
+        color: LearningPalette.dark,
       ),
       decoration: InputDecoration(
         hintText: hintText,
@@ -418,12 +419,12 @@ class _LoginScreenState extends State<LoginScreen> {
           vertical: 14,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(12),
           borderSide: const BorderSide(color: Color(0xFFD9DBE9), width: 2),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: qBlue, width: 2),
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: LearningPalette.blue, width: 2),
         ),
       ),
     );
@@ -436,14 +437,16 @@ class _LoginScreenState extends State<LoginScreen> {
   }) {
     return SizedBox(
       width: double.infinity,
-      height: 50,
+      height: 52,
       child: OutlinedButton(
         onPressed: onTap,
         style: OutlinedButton.styleFrom(
           backgroundColor: Colors.white,
-          foregroundColor: qDark,
+          foregroundColor: LearningPalette.dark,
           side: const BorderSide(color: Color(0xFFD9DBE9), width: 2),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -455,7 +458,7 @@ class _LoginScreenState extends State<LoginScreen> {
               style: const TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w700,
-                color: qDark,
+                color: LearningPalette.dark,
               ),
             ),
           ],
@@ -463,12 +466,18 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
 }
 
 class _FieldLabel extends StatelessWidget {
-  final String text;
-
   const _FieldLabel(this.text);
+
+  final String text;
 
   @override
   Widget build(BuildContext context) {
@@ -477,7 +486,7 @@ class _FieldLabel extends StatelessWidget {
       style: const TextStyle(
         fontSize: 12,
         fontWeight: FontWeight.w700,
-        color: _LoginScreenState.qDark,
+        color: LearningPalette.dark,
       ),
     );
   }

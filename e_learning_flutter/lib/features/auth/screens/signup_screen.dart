@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../app/routes.dart';
+import '../../../core/services/study_api_service.dart';
+import '../../../core/theme/learning_ui.dart';
 import '../providers/auth_provider.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -12,17 +14,16 @@ class RegisterScreen extends StatefulWidget {
 }
 
 class _RegisterScreenState extends State<RegisterScreen> {
-  static const Color qBlue = Color(0xFF4255FF);
-  static const Color qDark = Color(0xFF2E3856);
-  static const Color qGray = Color(0xFF939BB4);
+  final StudyApiService _studyApiService = StudyApiService();
 
   int step = 1;
-  String selectedRole = 'r1';
+  String selectedRole = 'student';
   int goal = 10;
   String? focusedKey;
 
-  final Map<String, String> dob = {'m': '', 'd': '', 'y': ''};
-
+  final TextEditingController monthController = TextEditingController();
+  final TextEditingController dayController = TextEditingController();
+  final TextEditingController yearController = TextEditingController();
   final TextEditingController emailController = TextEditingController();
   final TextEditingController userController = TextEditingController();
   final TextEditingController passwordController = TextEditingController();
@@ -34,61 +35,55 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final FocusNode userFocus = FocusNode();
   final FocusNode passwordFocus = FocusNode();
 
-  final List<Map<String, dynamic>> roles = [
-    {
-      'roleId': 'r1',
-      'roleName': 'Student',
-      'emoji': '🎓',
-      'title': 'Học sinh',
-      'sub': 'Tiểu học đến THPT',
-    },
-    {
-      'roleId': 'r2',
-      'roleName': 'University',
-      'emoji': '🏫',
-      'title': 'Sinh viên Đại học',
-      'sub': 'Cao đẳng, Đại học',
-    },
-    {
-      'roleId': 'r3',
-      'roleName': 'Teacher',
-      'emoji': '👨‍🏫',
-      'title': 'Giáo viên',
-      'sub': 'Tạo lớp học của bạn',
-    },
-    {
-      'roleId': 'r4',
-      'roleName': 'Other',
-      'emoji': '💼',
-      'title': 'Đi làm / Khác',
-      'sub': 'Tự học cá nhân',
-    },
+  final List<_RoleItem> roles = const [
+    _RoleItem(
+      id: 'student',
+      title: 'Hoc sinh',
+      subtitle: 'Tieu hoc den THPT',
+      roleName: 'Student',
+      icon: Icons.school_outlined,
+    ),
+    _RoleItem(
+      id: 'university',
+      title: 'Sinh vien Dai hoc',
+      subtitle: 'Cao dang, Dai hoc',
+      roleName: 'University',
+      icon: Icons.account_balance_outlined,
+    ),
+    _RoleItem(
+      id: 'teacher',
+      title: 'Giao vien',
+      subtitle: 'Tao lop hoc cua ban',
+      roleName: 'Teacher',
+      icon: Icons.cast_for_education_outlined,
+    ),
+    _RoleItem(
+      id: 'other',
+      title: 'Di lam / Khac',
+      subtitle: 'Tu hoc ca nhan',
+      roleName: 'Other',
+      icon: Icons.work_outline,
+    ),
   ];
 
-  final List<int> goals = [5, 10, 15, 20];
+  final List<int> goals = const [5, 10, 15, 20];
 
   @override
   void initState() {
     super.initState();
-
-    _bindFocus(monthFocus, 'm');
-    _bindFocus(dayFocus, 'd');
-    _bindFocus(yearFocus, 'y');
+    _bindFocus(monthFocus, 'month');
+    _bindFocus(dayFocus, 'day');
+    _bindFocus(yearFocus, 'year');
     _bindFocus(emailFocus, 'email');
     _bindFocus(userFocus, 'user');
-    _bindFocus(passwordFocus, 'pw');
-  }
-
-  void _bindFocus(FocusNode node, String key) {
-    node.addListener(() {
-      setState(() {
-        focusedKey = node.hasFocus ? key : null;
-      });
-    });
+    _bindFocus(passwordFocus, 'password');
   }
 
   @override
   void dispose() {
+    monthController.dispose();
+    dayController.dispose();
+    yearController.dispose();
     emailController.dispose();
     userController.dispose();
     passwordController.dispose();
@@ -102,38 +97,86 @@ class _RegisterScreenState extends State<RegisterScreen> {
     super.dispose();
   }
 
-  void _showMessage(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+  void _bindFocus(FocusNode node, String key) {
+    node.addListener(() {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        focusedKey = node.hasFocus ? key : null;
+      });
+    });
+  }
+
+  Future<void> handleNext() async {
+    if (step == 1) {
+      if (!_validateStep1()) {
+        return;
+      }
+      setState(() => step = 2);
+      return;
+    }
+
+    if (step == 2) {
+      setState(() => step = 3);
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+
+    final authProvider = context.read<AuthProvider>();
+    final success = await authProvider.signup(
+      username: userController.text.trim(),
+      email: emailController.text.trim(),
+      password: passwordController.text,
+    );
+
+    if (!mounted) {
+      return;
+    }
+
+    if (!success) {
+      _showMessage(
+        authProvider.errorMessage ?? 'Dang ky that bai. Vui long thu lai.',
+      );
+      return;
+    }
+
+    try {
+      await _studyApiService.updateProfile(targetDailyWords: goal);
+    } catch (_) {
+      // The account was created successfully even if the profile sync is not ready yet.
+    }
+
+    if (!mounted) {
+      return;
+    }
+
+    Navigator.pushReplacementNamed(context, AppRoutes.home);
   }
 
   bool _validateStep1() {
-    final monthText = dob['m']!.trim();
-    final dayText = dob['d']!.trim();
-    final yearText = dob['y']!.trim();
+    final month = int.tryParse(monthController.text.trim());
+    final day = int.tryParse(dayController.text.trim());
+    final year = int.tryParse(yearController.text.trim());
+    final currentYear = DateTime.now().year;
 
-    if (monthText.isEmpty || dayText.isEmpty || yearText.isEmpty) {
+    if (month == null || day == null || year == null) {
       _showMessage('Vui long nhap day du ngay sinh.');
       return false;
     }
 
-    final month = int.tryParse(monthText);
-    final day = int.tryParse(dayText);
-    final year = int.tryParse(yearText);
-    final currentYear = DateTime.now().year;
-
-    if (month == null || month < 1 || month > 12) {
+    if (month < 1 || month > 12) {
       _showMessage('Thang sinh khong hop le.');
       return false;
     }
 
-    if (day == null || day < 1 || day > 31) {
+    if (day < 1 || day > 31) {
       _showMessage('Ngay sinh khong hop le.');
       return false;
     }
 
-    if (year == null || year < 1900 || year > currentYear) {
+    if (year < 1900 || year > currentYear) {
       _showMessage('Nam sinh khong hop le.');
       return false;
     }
@@ -160,62 +203,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
     return true;
   }
 
-  Future<void> handleNext() async {
-    if (step == 1) {
-      if (!_validateStep1()) {
-        return;
-      }
-
-      setState(() => step += 1);
-      return;
-    }
-
-    if (step == 2) {
-      setState(() => step += 1);
-      return;
-    }
-
-    FocusScope.of(context).unfocus();
-
-    final authProvider = context.read<AuthProvider>();
-    final success = await authProvider.signup(
-      username: userController.text.trim(),
-      email: emailController.text.trim(),
-      password: passwordController.text,
-    );
-
-    if (!mounted) return;
-
-    if (success) {
-      Navigator.pushReplacementNamed(context, AppRoutes.home);
-      return;
-    }
-
-    _showMessage(
-      authProvider.errorMessage ?? 'Dang ky that bai. Vui long thu lai.',
-    );
-  }
-
-  Map<String, dynamic> get selectedRoleData =>
-      roles.firstWhere((r) => r['roleId'] == selectedRole);
-
-  Color _borderColor(String key) {
-    return focusedKey == key ? qBlue : const Color(0xFFD9DBE9);
-  }
-
-  Color _fillColor(String key) {
-    return focusedKey == key
-        ? const Color(0xFFF0F2FF)
-        : const Color(0xFFFAFAFA);
-  }
-
-  String _goalDescription(int g) {
-    if (g == 5) return 'Nhẹ nhàng';
-    if (g == 10) return 'Bình thường';
-    if (g == 15) return 'Chăm chỉ';
-    return 'Cực đỉnh 🔥';
-  }
-
   @override
   Widget build(BuildContext context) {
     final authProvider = context.watch<AuthProvider>();
@@ -235,23 +222,23 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (step == 1) _buildStep1(),
+                      if (step == 1) _buildStep1(isLoading),
                       if (step == 2) _buildStep2(),
                       if (step == 3) _buildStep3(),
                       const SizedBox(height: 28),
                       SizedBox(
                         width: double.infinity,
-                        height: 50,
+                        height: 52,
                         child: ElevatedButton(
                           onPressed: isLoading ? null : handleNext,
                           style: ElevatedButton.styleFrom(
                             backgroundColor: isLoading
                                 ? const Color(0xFF9BA7FF)
-                                : qBlue,
+                                : LearningPalette.blue,
                             foregroundColor: Colors.white,
                             elevation: 0,
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(12),
                             ),
                           ),
                           child: isLoading
@@ -266,7 +253,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                   ),
                                 )
                               : Text(
-                                  step < 3 ? 'Tiếp theo' : 'Tạo tài khoản',
+                                  step < 3 ? 'Tiep theo' : 'Tao tai khoan',
                                   style: const TextStyle(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w800,
@@ -275,16 +262,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         ),
                       ),
                       if (authProvider.errorMessage != null) ...[
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 14),
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
+                            horizontal: 14,
+                            vertical: 12,
                           ),
                           decoration: BoxDecoration(
                             color: const Color(0xFFFFF1F2),
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(14),
                             border: Border.all(color: const Color(0xFFFDA4AF)),
                           ),
                           child: Text(
@@ -298,35 +285,35 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         ),
                       ],
                       if (step == 1) ...[
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 14),
                         RichText(
                           textAlign: TextAlign.center,
                           text: const TextSpan(
                             style: TextStyle(
                               fontSize: 12,
-                              color: qGray,
                               height: 1.6,
+                              color: LearningPalette.gray,
                             ),
                             children: [
                               TextSpan(
-                                text: 'Bằng cách đăng ký, bạn đồng ý với ',
+                                text: 'Bang cach dang ky, ban dong y voi ',
                               ),
                               TextSpan(
-                                text: 'Điều khoản dịch vụ',
+                                text: 'Dieu khoan dich vu',
                                 style: TextStyle(
-                                  color: qBlue,
+                                  color: LearningPalette.blue,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              TextSpan(text: ' và '),
+                              TextSpan(text: ' va '),
                               TextSpan(
-                                text: 'Chính sách bảo mật',
+                                text: 'Chinh sach bao mat',
                                 style: TextStyle(
-                                  color: qBlue,
+                                  color: LearningPalette.blue,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              TextSpan(text: ' của chúng tôi.'),
+                              TextSpan(text: ' cua chung toi.'),
                             ],
                           ),
                         ),
@@ -335,8 +322,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             const Text(
-                              'Đã có tài khoản?',
-                              style: TextStyle(fontSize: 13, color: qGray),
+                              'Da co tai khoan?',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: LearningPalette.gray,
+                              ),
                             ),
                             TextButton(
                               onPressed: () {
@@ -346,7 +336,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                 );
                               },
                               style: TextButton.styleFrom(
-                                foregroundColor: qBlue,
+                                foregroundColor: LearningPalette.blue,
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 6,
                                 ),
@@ -354,7 +344,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
                               child: const Text(
-                                'Đăng nhập',
+                                'Dang nhap',
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w800,
@@ -389,26 +379,33 @@ class _RegisterScreenState extends State<RegisterScreen> {
               }
             },
             child: Container(
-              width: 40,
-              height: 40,
-              decoration: const BoxDecoration(
-                color: Color(0xFFF0F2FF),
-                shape: BoxShape.circle,
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF0F2FF),
+                borderRadius: BorderRadius.circular(21),
               ),
-              child: const Icon(Icons.arrow_back, size: 18, color: qDark),
+              child: const Icon(
+                Icons.arrow_back,
+                size: 18,
+                color: LearningPalette.dark,
+              ),
             ),
           ),
           const SizedBox(width: 12),
           Expanded(
             child: Row(
               children: List.generate(3, (index) {
-                final s = index + 1;
+                final currentStep = index + 1;
                 return Expanded(
-                  child: Container(
-                    margin: EdgeInsets.only(right: s < 3 ? 8 : 0),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    margin: EdgeInsets.only(right: currentStep < 3 ? 8 : 0),
                     height: 4,
                     decoration: BoxDecoration(
-                      color: s <= step ? qBlue : const Color(0xFFECEEF5),
+                      color: currentStep <= step
+                          ? LearningPalette.blue
+                          : LearningPalette.border,
                       borderRadius: BorderRadius.circular(999),
                     ),
                   ),
@@ -421,7 +418,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
             '$step / 3',
             style: const TextStyle(
               fontSize: 12,
-              color: qGray,
+              color: LearningPalette.gray,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -430,77 +427,70 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-  Widget _buildStep1() {
-    final isLoading = context.watch<AuthProvider>().isLoading;
-
+  Widget _buildStep1(bool isLoading) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'Tạo tài khoản',
+          'Tao tai khoan',
           style: TextStyle(
-            fontSize: 22,
+            fontSize: 26,
             fontWeight: FontWeight.w900,
-            color: qDark,
+            color: LearningPalette.dark,
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 6),
         const Text(
-          'Tham gia hàng triệu học sinh đang dùng Quizlet',
-          style: TextStyle(fontSize: 13, color: qGray),
+          'Tham gia cung hang trieu hoc vien dang xay dung bo the va tiep tuc tien do moi ngay.',
+          style: TextStyle(
+            fontSize: 13,
+            height: 1.5,
+            color: LearningPalette.gray,
+          ),
         ),
         const SizedBox(height: 24),
-        const _FieldLabel('Ngày sinh'),
-        const SizedBox(height: 6),
+        const _FieldLabel('Ngay sinh'),
+        const SizedBox(height: 8),
         Row(
           children: [
             Expanded(
               child: _buildSmallInput(
-                controllerValue: dob['m']!,
-                placeholder: 'Tháng',
+                controller: monthController,
+                placeholder: 'Thang',
                 focusNode: monthFocus,
-                fieldKey: 'm',
+                fieldKey: 'month',
                 enabled: !isLoading,
                 maxLength: 2,
-                onChanged: (value) {
-                  setState(() => dob['m'] = value);
-                },
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
               child: _buildSmallInput(
-                controllerValue: dob['d']!,
-                placeholder: 'Ngày',
+                controller: dayController,
+                placeholder: 'Ngay',
                 focusNode: dayFocus,
-                fieldKey: 'd',
+                fieldKey: 'day',
                 enabled: !isLoading,
                 maxLength: 2,
-                onChanged: (value) {
-                  setState(() => dob['d'] = value);
-                },
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
               flex: 3,
               child: _buildSmallInput(
-                controllerValue: dob['y']!,
-                placeholder: 'Năm',
+                controller: yearController,
+                placeholder: 'Nam',
                 focusNode: yearFocus,
-                fieldKey: 'y',
+                fieldKey: 'year',
                 enabled: !isLoading,
                 maxLength: 4,
-                onChanged: (value) {
-                  setState(() => dob['y'] = value);
-                },
               ),
             ),
           ],
         ),
         const SizedBox(height: 16),
-        const _FieldLabel('Địa chỉ email'),
-        const SizedBox(height: 6),
+        const _FieldLabel('Dia chi email'),
+        const SizedBox(height: 8),
         _buildTextField(
           controller: emailController,
           focusNode: emailFocus,
@@ -511,25 +501,25 @@ class _RegisterScreenState extends State<RegisterScreen> {
           enabled: !isLoading,
         ),
         const SizedBox(height: 16),
-        const _FieldLabel('Tên người dùng'),
-        const SizedBox(height: 6),
+        const _FieldLabel('Ten nguoi dung'),
+        const SizedBox(height: 8),
         _buildTextField(
           controller: userController,
           focusNode: userFocus,
           fieldKey: 'user',
-          hintText: 'tên_của_bạn',
+          hintText: 'ten_cua_ban',
           keyboardType: TextInputType.text,
           obscureText: false,
           enabled: !isLoading,
         ),
         const SizedBox(height: 16),
-        const _FieldLabel('Mật khẩu'),
-        const SizedBox(height: 6),
+        const _FieldLabel('Mat khau'),
+        const SizedBox(height: 8),
         _buildTextField(
           controller: passwordController,
           focusNode: passwordFocus,
-          fieldKey: 'pw',
-          hintText: '6 ký tự trở lên',
+          fieldKey: 'password',
+          hintText: '6 ky tu tro len',
           keyboardType: TextInputType.visiblePassword,
           obscureText: true,
           enabled: !isLoading,
@@ -544,50 +534,55 @@ class _RegisterScreenState extends State<RegisterScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'Bạn là ai?',
+          'Ban la ai?',
           style: TextStyle(
-            fontSize: 22,
+            fontSize: 26,
             fontWeight: FontWeight.w900,
-            color: qDark,
+            color: LearningPalette.dark,
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 6),
         const Text(
-          'Chúng tôi sẽ tùy chỉnh trải nghiệm cho bạn',
-          style: TextStyle(fontSize: 13, color: qGray),
+          'Chung toi se dieu chinh trai nghiem hoc theo nhom nguoi dung phu hop hon.',
+          style: TextStyle(
+            fontSize: 13,
+            height: 1.5,
+            color: LearningPalette.gray,
+          ),
         ),
         const SizedBox(height: 20),
         Column(
           children: roles.map((role) {
-            final isSelected = selectedRole == role['roleId'];
-
+            final isSelected = selectedRole == role.id;
             return Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: GestureDetector(
-                onTap: () {
-                  setState(() => selectedRole = role['roleId'] as String);
-                },
-                child: Container(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: () => setState(() => selectedRole = role.id),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 16,
                     vertical: 14,
                   ),
                   decoration: BoxDecoration(
                     color: isSelected ? const Color(0xFFF0F2FF) : Colors.white,
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(20),
                     border: Border.all(
-                      color: isSelected ? qBlue : const Color(0xFFECEEF5),
+                      color: isSelected
+                          ? LearningPalette.blue
+                          : LearningPalette.border,
                       width: 2,
                     ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: isSelected
-                            ? const Color.fromRGBO(66, 85, 255, 0.13)
-                            : const Color.fromRGBO(46, 56, 86, 0.06),
-                        blurRadius: isSelected ? 16 : 4,
-                        offset: const Offset(0, 4),
-                      ),
-                    ],
+                    boxShadow: isSelected
+                        ? const [
+                            BoxShadow(
+                              color: Color.fromRGBO(66, 85, 255, 0.13),
+                              blurRadius: 18,
+                              offset: Offset(0, 6),
+                            ),
+                          ]
+                        : null,
                   ),
                   child: Row(
                     children: [
@@ -596,14 +591,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         height: 48,
                         decoration: BoxDecoration(
                           color: isSelected
-                              ? const Color.fromRGBO(66, 85, 255, 0.12)
-                              : const Color(0xFFF6F7FB),
-                          borderRadius: BorderRadius.circular(12),
+                              ? LearningPalette.blue.withValues(alpha: 0.12)
+                              : LearningPalette.background,
+                          borderRadius: BorderRadius.circular(14),
                         ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          role['emoji'] as String,
-                          style: const TextStyle(fontSize: 26),
+                        child: Icon(
+                          role.icon,
+                          color: isSelected
+                              ? LearningPalette.blue
+                              : LearningPalette.dark,
                         ),
                       ),
                       const SizedBox(width: 14),
@@ -612,38 +608,45 @@ class _RegisterScreenState extends State<RegisterScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              role['title'] as String,
+                              role.title,
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w800,
-                                color: isSelected ? qBlue : qDark,
+                                color: isSelected
+                                    ? LearningPalette.blue
+                                    : LearningPalette.dark,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              role['sub'] as String,
+                              role.subtitle,
                               style: const TextStyle(
                                 fontSize: 12,
-                                color: qGray,
+                                color: LearningPalette.gray,
                               ),
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              'Role: ${role['roleName']}',
+                              'Role: ${role.roleName}',
                               style: TextStyle(
                                 fontSize: 10,
-                                fontWeight: FontWeight.w600,
-                                color: isSelected ? qBlue : qGray,
+                                fontWeight: FontWeight.w700,
+                                color: isSelected
+                                    ? LearningPalette.blue
+                                    : LearningPalette.gray,
                               ),
                             ),
                           ],
                         ),
                       ),
-                      Container(
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
                         width: 24,
                         height: 24,
                         decoration: BoxDecoration(
-                          color: isSelected ? qBlue : const Color(0xFFECEEF5),
+                          color: isSelected
+                              ? LearningPalette.blue
+                              : LearningPalette.border,
                           shape: BoxShape.circle,
                         ),
                         child: isSelected
@@ -666,21 +669,29 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Widget _buildStep3() {
+    final selectedRoleData = roles.firstWhere(
+      (role) => role.id == selectedRole,
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'Đặt mục tiêu hằng ngày',
+          'Dat muc tieu hang ngay',
           style: TextStyle(
-            fontSize: 22,
+            fontSize: 26,
             fontWeight: FontWeight.w900,
-            color: qDark,
+            color: LearningPalette.dark,
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 6),
         const Text(
-          'Bạn muốn học bao nhiêu từ mỗi ngày? (UserProfiles.TargetDailyWords)',
-          style: TextStyle(fontSize: 13, color: qGray),
+          'Ban muon hoc bao nhieu tu moi ngay? Muc tieu nay se duoc luu vao profile sau khi tao tai khoan.',
+          style: TextStyle(
+            fontSize: 13,
+            height: 1.5,
+            color: LearningPalette.gray,
+          ),
         ),
         const SizedBox(height: 24),
         GridView.builder(
@@ -691,31 +702,33 @@ class _RegisterScreenState extends State<RegisterScreen> {
             crossAxisCount: 2,
             mainAxisSpacing: 12,
             crossAxisSpacing: 12,
-            childAspectRatio: 0.9,
+            childAspectRatio: 0.95,
           ),
           itemBuilder: (context, index) {
-            final g = goals[index];
-            final isSelected = goal == g;
+            final option = goals[index];
+            final isSelected = goal == option;
 
-            return GestureDetector(
-              onTap: () {
-                setState(() => goal = g);
-              },
-              child: Container(
+            return InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: () => setState(() => goal = option),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
                 padding: const EdgeInsets.symmetric(vertical: 18),
                 decoration: BoxDecoration(
                   color: isSelected ? const Color(0xFFF0F2FF) : Colors.white,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(20),
                   border: Border.all(
-                    color: isSelected ? qBlue : const Color(0xFFECEEF5),
+                    color: isSelected
+                        ? LearningPalette.blue
+                        : LearningPalette.border,
                     width: 2,
                   ),
                   boxShadow: isSelected
                       ? const [
                           BoxShadow(
                             color: Color.fromRGBO(66, 85, 255, 0.13),
-                            blurRadius: 16,
-                            offset: Offset(0, 4),
+                            blurRadius: 18,
+                            offset: Offset(0, 6),
                           ),
                         ]
                       : null,
@@ -724,26 +737,33 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
-                      '$g',
+                      '$option',
                       style: TextStyle(
-                        fontSize: 28,
+                        fontSize: 30,
                         fontWeight: FontWeight.w900,
-                        color: isSelected ? qBlue : qDark,
+                        color: isSelected
+                            ? LearningPalette.blue
+                            : LearningPalette.dark,
                       ),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'từ / ngày',
+                      'tu / ngay',
                       style: TextStyle(
                         fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: isSelected ? qBlue : qGray,
+                        fontWeight: FontWeight.w700,
+                        color: isSelected
+                            ? LearningPalette.blue
+                            : LearningPalette.gray,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      _goalDescription(g),
-                      style: const TextStyle(fontSize: 11, color: qGray),
+                      _goalDescription(option),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: LearningPalette.gray,
+                      ),
                     ),
                     if (isSelected) ...[
                       const SizedBox(height: 8),
@@ -751,7 +771,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                         width: 24,
                         height: 24,
                         decoration: const BoxDecoration(
-                          color: qBlue,
+                          color: LearningPalette.blue,
                           shape: BoxShape.circle,
                         ),
                         child: const Icon(
@@ -772,31 +792,35 @@ class _RegisterScreenState extends State<RegisterScreen> {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: const Color(0xFFFFF9E6),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFFFFCD1F), width: 1.5),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: LearningPalette.yellow, width: 1.5),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('💡', style: TextStyle(fontSize: 20)),
+              const Icon(
+                Icons.lightbulb_outline,
+                size: 22,
+                color: LearningPalette.gold,
+              ),
               const SizedBox(width: 10),
               Expanded(
                 child: RichText(
                   text: TextSpan(
                     style: const TextStyle(
                       fontSize: 12,
-                      color: qDark,
                       height: 1.6,
+                      color: LearningPalette.dark,
                     ),
                     children: [
-                      const TextSpan(text: 'Học '),
+                      const TextSpan(text: 'Hoc '),
                       TextSpan(
-                        text: '$goal từ mỗi ngày',
+                        text: '$goal tu moi ngay',
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       const TextSpan(
                         text:
-                            ' liên tục giúp bạn ghi nhớ tốt hơn học nhồi nhét một lần.',
+                            ' deu dan se de duy tri tri nho va giu nhip hoc ben vung hon.',
                       ),
                     ],
                   ),
@@ -810,14 +834,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: const Color(0xFFF0F2FF),
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
             border: Border.all(color: const Color(0xFFC7CFFE), width: 1.5),
           ),
           child: Row(
             children: [
-              Text(
-                selectedRoleData['emoji'] as String,
-                style: const TextStyle(fontSize: 22),
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: LearningPalette.blue.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(selectedRoleData.icon, color: LearningPalette.blue),
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -825,36 +854,34 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Vai trò đã chọn',
+                      'Vai tro da chon',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
-                        color: qDark,
+                        color: LearningPalette.dark,
                       ),
                     ),
                     Text(
-                      selectedRoleData['title'] as String,
+                      selectedRoleData.title,
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
-                        color: qBlue,
+                        color: LearningPalette.blue,
                       ),
                     ),
                   ],
                 ),
               ),
               TextButton(
-                onPressed: () {
-                  setState(() => step = 2);
-                },
+                onPressed: () => setState(() => step = 2),
                 style: TextButton.styleFrom(
-                  foregroundColor: qBlue,
+                  foregroundColor: LearningPalette.blue,
                   padding: EdgeInsets.zero,
                   minimumSize: const Size(0, 0),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 child: const Text(
-                  'Thay đổi',
+                  'Thay doi',
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
                 ),
               ),
@@ -866,17 +893,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
   }
 
   Widget _buildSmallInput({
-    required String controllerValue,
+    required TextEditingController controller,
     required String placeholder,
     required FocusNode focusNode,
     required String fieldKey,
-    bool enabled = true,
     required int maxLength,
-    required ValueChanged<String> onChanged,
+    bool enabled = true,
   }) {
     return TextField(
+      controller: controller,
       focusNode: focusNode,
-      onChanged: onChanged,
       enabled: enabled,
       maxLength: maxLength,
       keyboardType: TextInputType.number,
@@ -889,6 +915,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
           }) {
             return null;
           },
+      style: const TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w500,
+        color: LearningPalette.dark,
+      ),
       decoration: InputDecoration(
         hintText: placeholder,
         hintStyle: const TextStyle(color: Color(0xFF98A1B3), fontSize: 14),
@@ -899,20 +930,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
           vertical: 14,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: _borderColor(fieldKey), width: 2),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: qBlue, width: 2),
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: LearningPalette.blue, width: 2),
         ),
-      ),
-      controller: TextEditingController(text: controllerValue)
-        ..selection = TextSelection.collapsed(offset: controllerValue.length),
-      style: const TextStyle(
-        fontSize: 14,
-        fontWeight: FontWeight.w500,
-        color: qDark,
       ),
     );
   }
@@ -939,6 +963,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
           ? TextInputAction.done
           : TextInputAction.next,
       onSubmitted: onSubmitted,
+      style: const TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w500,
+        color: LearningPalette.dark,
+      ),
       decoration: InputDecoration(
         hintText: hintText,
         hintStyle: const TextStyle(color: Color(0xFF98A1B3), fontSize: 14),
@@ -949,27 +978,51 @@ class _RegisterScreenState extends State<RegisterScreen> {
           vertical: 14,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(12),
           borderSide: BorderSide(color: _borderColor(fieldKey), width: 2),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(8),
-          borderSide: const BorderSide(color: qBlue, width: 2),
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: LearningPalette.blue, width: 2),
         ),
       ),
-      style: const TextStyle(
-        fontSize: 14,
-        fontWeight: FontWeight.w500,
-        color: qDark,
-      ),
     );
+  }
+
+  Color _borderColor(String key) {
+    return focusedKey == key ? LearningPalette.blue : const Color(0xFFD9DBE9);
+  }
+
+  Color _fillColor(String key) {
+    return focusedKey == key
+        ? const Color(0xFFF0F2FF)
+        : const Color(0xFFFAFAFA);
+  }
+
+  String _goalDescription(int option) {
+    switch (option) {
+      case 5:
+        return 'Nhe nhang';
+      case 10:
+        return 'Can bang';
+      case 15:
+        return 'Cham chi';
+      default:
+        return 'But pha';
+    }
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 }
 
 class _FieldLabel extends StatelessWidget {
-  final String text;
-
   const _FieldLabel(this.text);
+
+  final String text;
 
   @override
   Widget build(BuildContext context) {
@@ -978,8 +1031,24 @@ class _FieldLabel extends StatelessWidget {
       style: const TextStyle(
         fontSize: 12,
         fontWeight: FontWeight.w700,
-        color: _RegisterScreenState.qDark,
+        color: LearningPalette.dark,
       ),
     );
   }
+}
+
+class _RoleItem {
+  const _RoleItem({
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.roleName,
+    required this.icon,
+  });
+
+  final String id;
+  final String title;
+  final String subtitle;
+  final String roleName;
+  final IconData icon;
 }

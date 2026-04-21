@@ -1,3 +1,6 @@
+
+// lib/features/home/screens/home_screen.dart
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -7,6 +10,16 @@ import '../../../core/services/study_api_service.dart';
 import '../../../core/services/study_sync_service.dart';
 import '../../auth/providers/auth_provider.dart';
 
+// ── Design tokens ──────────────────────────────────────────────────────────────
+const _qBlue   = Color(0xFF4255FF);
+const _qDark   = Color(0xFF2E3856);
+const _qGray   = Color(0xFF939BB4);
+const _qYellow = Color(0xFFFFCD1F);
+const _qBg     = Color(0xFFF6F7FB);
+const _qRed    = Color(0xFFFF6B6B);
+const _qGreen  = Color(0xFF1DB954);
+
+// ── HomeScreen ─────────────────────────────────────────────────────────────────
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -15,15 +28,29 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  static const Color qBlue = Color(0xFF4255FF);
-  static const Color qDark = Color(0xFF2E3856);
-  static const Color qGray = Color(0xFF939BB4);
-  static const Color qYellow = Color(0xFFFFCD1F);
+  final _studyApiService  = StudyApiService();
+  final _studySyncService = StudySyncService.instance;
 
-  final StudyApiService _studyApiService = StudyApiService();
-  final StudySyncService _studySyncService = StudySyncService.instance;
   late Future<HomeOverviewData> _homeFuture;
   HomeOverviewData? _homeData;
+  bool _notifOpen = false;
+
+  // Chế độ học — dùng topicId của topic đầu tiên trong danh sách
+  static const _studyModes = [
+    _ModeItem('📇', 'Thẻ học',   'Flashcard', 'flashcard'),
+    _ModeItem('📝', 'Làm Test',  'Kiểm tra',  'quiz'),
+    _ModeItem('🧩', 'Ghép đôi',  'Match',     'match'),
+    _ModeItem('✏️', 'Gõ đáp án', 'Write',     'write'),
+  ];
+
+  static const _modeBg = [
+    Color(0xFFF0F2FF),
+    Color(0xFFFFF9E6),
+    Color(0xFFF0FFF4),
+    Color(0xFFFFF0F0),
+  ];
+
+  static const _modeColor = [_qBlue, Color(0xFFC8970A), _qGreen, _qRed];
 
   @override
   void initState() {
@@ -38,382 +65,778 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
+  // ── Build ──────────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F7FB),
-      body: SafeArea(
-        child: FutureBuilder<HomeOverviewData>(
-          future: _homeFuture,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
-            }
-
-            if (snapshot.hasError || !snapshot.hasData) {
-              return _buildErrorState(snapshot.error);
-            }
-
-            final data = snapshot.data!;
-            _homeData = data;
-            final topics = data.topics.take(3).toList();
-            final latestQuiz = data.dashboard.latestQuiz;
-            final completionPercent = data.progressSummary.completionRate
-                .round();
-
-            return RefreshIndicator(
-              onRefresh: () async {
-                final future = _studyApiService.fetchHomeOverview();
-                setState(() => _homeFuture = future);
-                await future;
-              },
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
-                children: [
-                  _buildHeader(data.currentUser),
-                  _buildDailyGoalCard(data.dashboard),
-                  _buildProgressCard(data.progressSummary, completionPercent),
-                  _buildQuickActions(data.dashboard),
-                  if (latestQuiz != null) _buildLatestQuizCard(latestQuiz),
-                  _buildTopicSection(topics),
-                ],
-              ),
+      backgroundColor: _qBg,
+      body: FutureBuilder<HomeOverviewData>(
+        future: _homeFuture,
+        builder: (context, snap) {
+          if (snap.connectionState != ConnectionState.done) {
+            return const Center(
+              child: CircularProgressIndicator(color: _qBlue),
             );
-          },
-        ),
+          }
+          if (snap.hasError || !snap.hasData) {
+            return _buildErrorState(snap.error);
+          }
+
+          final data = snap.data!;
+          _homeData = data;
+
+          return RefreshIndicator(
+            color: _qBlue,
+            onRefresh: () async {
+              final f = _studyApiService.fetchHomeOverview();
+              setState(() => _homeFuture = f);
+              await f;
+            },
+            child: Stack(
+              children: [
+                CustomScrollView(
+                  slivers: [
+                    // ── Sticky header ──────────────────────────────────────
+                    SliverToBoxAdapter(child: _buildHeader(data.currentUser)),
+
+                    // ── Notification panel ─────────────────────────────────
+                    if (_notifOpen)
+                      SliverToBoxAdapter(child: _buildNotifPanel()),
+
+                    // ── Streak banner ──────────────────────────────────────
+                    SliverToBoxAdapter(
+                        child: _buildStreakBanner(data.dashboard)),
+
+                    // ── Daily goal ─────────────────────────────────────────
+                    SliverToBoxAdapter(
+                        child: _buildDailyGoal(data.dashboard)),
+
+                    // ── Vocabulary progress ────────────────────────────────
+                    SliverToBoxAdapter(
+                        child: _buildVocabProgress(data.progressSummary)),
+
+                    // ── Quick actions ──────────────────────────────────────
+                    SliverToBoxAdapter(
+                        child: _buildQuickActions(data.dashboard)),
+
+                    // ── Study modes ────────────────────────────────────────
+                    SliverToBoxAdapter(
+                        child: _buildStudyModes(data.topics)),
+
+                    // ── Recent topics ──────────────────────────────────────
+                    SliverToBoxAdapter(
+                        child: _buildRecentTopics(data.topics)),
+
+                    // ── Latest quiz ────────────────────────────────────────
+                    if (data.dashboard.latestQuiz != null)
+                      SliverToBoxAdapter(
+                          child:
+                              _buildLatestQuiz(data.dashboard.latestQuiz!)),
+
+                    const SliverToBoxAdapter(child: SizedBox(height: 16)),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
 
+  // ── Header ─────────────────────────────────────────────────────────────────
   Widget _buildHeader(CurrentUserData user) {
-    final displayName = user.fullName?.trim().isNotEmpty == true
+    final name = user.fullName?.trim().isNotEmpty == true
         ? user.fullName!.trim()
         : user.userName;
+    final first = name.split(' ').first;
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [qBlue, qDark],
-        ),
-        borderRadius: BorderRadius.circular(28),
+      color: Colors.white,
+      padding: EdgeInsets.only(
+        top: MediaQuery.of(context).padding.top + 12,
+        left: 20,
+        right: 20,
+        bottom: 16,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Row(
-            children: [
-              Container(
-                width: 54,
-                height: 54,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(18),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Chào mừng trở lại 👋',
+                  style: TextStyle(fontSize: 12, color: _qGray),
                 ),
-                alignment: Alignment.center,
-                child: Text(
-                  _initials(displayName),
+                const SizedBox(height: 2),
+                Text(
+                  'Xin chào, $first!',
                   style: const TextStyle(
-                    color: Colors.white,
                     fontSize: 20,
                     fontWeight: FontWeight.w900,
+                    color: _qDark,
                   ),
                 ),
-              ),
-              const Spacer(),
-              _headerButton(
-                icon: Icons.person_outline,
-                onTap: () => Navigator.pushNamed(context, AppRoutes.profile),
-              ),
-              const SizedBox(width: 8),
-              _headerButton(
-                icon: Icons.menu_book_outlined,
-                onTap: () => Navigator.pushNamed(context, AppRoutes.topics),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          const Text(
-            'Welcome back',
-            style: TextStyle(
-              color: Colors.white70,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
+              ],
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            displayName,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 28,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Study smarter with your real progress, topics, and practice history synced from the API.',
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.78),
-              fontSize: 13,
-              height: 1.5,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDailyGoalCard(DashboardData dashboard) {
-    final target = dashboard.targetDailyWords;
-    final done = dashboard.todayStudiedWordCount;
-    final percent = target == 0
-        ? 0.0
-        : (done / target).clamp(0.0, 1.0).toDouble();
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
+          // Bell
+          GestureDetector(
+            onTap: () => setState(() => _notifOpen = !_notifOpen),
+            child: Stack(clipBehavior: Clip.none, children: [
               Container(
-                width: 42,
-                height: 42,
+                width: 40,
+                height: 40,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFFF6D8),
-                  borderRadius: BorderRadius.circular(14),
+                  color: _notifOpen
+                      ? const Color(0xFFF0F2FF)
+                      : _qBg,
+                  shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.gps_fixed, color: qYellow),
+                child: Icon(
+                  _notifOpen
+                      ? Icons.notifications_active
+                      : Icons.notifications_none,
+                  size: 20,
+                  color: _notifOpen ? _qBlue : _qDark,
+                ),
               ),
-              const SizedBox(width: 12),
-              const Expanded(
-                child: Text(
-                  'Daily goal',
-                  style: TextStyle(
-                    fontSize: 16,
-                    color: qDark,
-                    fontWeight: FontWeight.w900,
+              Positioned(
+                top: 6,
+                right: 6,
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: const BoxDecoration(
+                    color: _qRed,
+                    shape: BoxShape.circle,
                   ),
                 ),
               ),
-              Text(
-                '$done / $target',
-                style: const TextStyle(
-                  fontSize: 15,
-                  color: qBlue,
-                  fontWeight: FontWeight.w900,
-                ),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          // Plus → Topics
+          GestureDetector(
+            onTap: () => Navigator.pushNamed(context, AppRoutes.topics),
+            child: Container(
+              width: 40,
+              height: 40,
+              decoration: const BoxDecoration(
+                color: _qBlue,
+                shape: BoxShape.circle,
               ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              minHeight: 10,
-              value: percent,
-              backgroundColor: const Color(0xFFECEEF5),
-              valueColor: const AlwaysStoppedAnimation<Color>(qBlue),
+              child: const Icon(Icons.add, color: Colors.white, size: 20),
             ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'You have completed ${dashboard.dailyProgressPercent}% of today\'s target.',
-            style: const TextStyle(fontSize: 12, color: qGray),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildProgressCard(
-    ProgressSummaryData progress,
-    int completionPercent,
-  ) {
-    final totalAttempts =
-        progress.totalCorrectCount + progress.totalIncorrectCount;
-    final accuracy = totalAttempts == 0
-        ? 0
-        : ((progress.totalCorrectCount / totalAttempts) * 100).round();
+  // ── Notification panel ─────────────────────────────────────────────────────
+  Widget _buildNotifPanel() {
+    const items = [
+      _NotifItem('🔥', 'Bạn có chuỗi học liên tiếp!',         'Vừa xong',    true),
+      _NotifItem('🎯', 'Đã đạt mục tiêu hôm qua!',            '1 giờ trước', true),
+      _NotifItem('📚', 'Chủ đề mới vừa được thêm vào hệ thống','Hôm qua',     false),
+    ];
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(18),
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFECEEF5)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x1A2E3856),
+            blurRadius: 20,
+            offset: Offset(0, 4),
+          ),
+        ],
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Vocabulary progress',
-            style: TextStyle(
-              fontSize: 16,
-              color: qDark,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: _metricCard(
-                  title: 'Learned words',
-                  value: '${progress.learnedWords}',
-                  subtitle: '${progress.totalWords} total',
-                  color: const Color(0xFF1DB954),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _metricCard(
-                  title: 'Accuracy',
-                  value: '$accuracy%',
-                  subtitle: '${progress.totalCorrectCount} correct',
-                  color: qBlue,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8F9FE),
-              borderRadius: BorderRadius.circular(18),
-            ),
+          // Title row
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
             child: Row(
               children: [
-                const Icon(Icons.trending_up, color: qBlue),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Overall completion rate is $completionPercent%, with ${progress.notLearnedWords} words still waiting for review.',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: qDark,
-                      height: 1.5,
+                const Text(
+                  '🔔 Thông báo',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: _qDark,
+                  ),
+                ),
+                const Spacer(),
+                GestureDetector(
+                  onTap: () => setState(() => _notifOpen = false),
+                  child: const Text(
+                    'Đánh dấu đã đọc',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: _qBlue,
                     ),
                   ),
                 ),
               ],
             ),
           ),
+          const Divider(height: 1, color: Color(0xFFECEEF5)),
+          ...items.asMap().entries.map((e) {
+            final i = e.key;
+            final n = e.value;
+            return Container(
+              decoration: BoxDecoration(
+                color: n.unread
+                    ? const Color(0xFFFAFBFF)
+                    : Colors.white,
+                border: i < items.length - 1
+                    ? const Border(
+                        bottom: BorderSide(color: Color(0xFFF6F7FB)))
+                    : null,
+              ),
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(n.emoji,
+                      style: const TextStyle(fontSize: 20)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          n.text,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: _qDark,
+                            fontWeight: n.unread
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          n.time,
+                          style: const TextStyle(
+                              fontSize: 10, color: _qGray),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (n.unread)
+                    Container(
+                      width: 8,
+                      height: 8,
+                      margin: const EdgeInsets.only(top: 4, left: 8),
+                      decoration: const BoxDecoration(
+                        color: _qBlue,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                ],
+              ),
+            );
+          }),
         ],
       ),
     );
   }
 
-  Widget _buildQuickActions(DashboardData dashboard) {
-    return Row(
-      children: [
-        Expanded(
-          child: _actionCard(
-            title: 'Favorites',
-            subtitle: '${dashboard.favoriteWordCount} saved words',
-            color: const Color(0xFFFF6B6B),
-            background: const Color(0xFFFFF2F2),
-            icon: Icons.favorite_outline,
-            onTap: () => Navigator.pushNamed(context, AppRoutes.favorites),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: _actionCard(
-            title: 'History',
-            subtitle: 'Recent sessions',
-            color: qBlue,
-            background: const Color(0xFFF0F2FF),
-            icon: Icons.history,
-            onTap: () => Navigator.pushNamed(context, AppRoutes.history),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildLatestQuizCard(LatestQuizResultData latestQuiz) {
-    final score = latestQuiz.score?.toStringAsFixed(1) ?? '--';
+  // ── Streak banner ──────────────────────────────────────────────────────────
+  Widget _buildStreakBanner(DashboardData dashboard) {
+    const days = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+    // Chuỗi ngày dựa trên weekday hiện tại
+    final streakDays = DateTime.now().weekday; // 1=Mon … 7=Sun
 
     return Container(
-      margin: const EdgeInsets.only(top: 16),
-      padding: const EdgeInsets.all(18),
+      margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
+        color: _qDark,
+        borderRadius: BorderRadius.circular(20),
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Latest quiz result',
-            style: TextStyle(
-              fontSize: 16,
-              color: qDark,
-              fontWeight: FontWeight.w900,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8F9FE),
-              borderRadius: BorderRadius.circular(18),
-            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Row(
               children: [
                 Container(
-                  width: 46,
-                  height: 46,
+                  width: 52,
+                  height: 52,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFFF6D8),
-                    borderRadius: BorderRadius.circular(16),
+                    color: _qYellow,
+                    borderRadius: BorderRadius.circular(14),
                   ),
-                  child: const Icon(Icons.fact_check_outlined, color: qYellow),
+                  alignment: Alignment.center,
+                  child: const Text('🔥',
+                      style: TextStyle(fontSize: 26)),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
+                const SizedBox(width: 14),
+                const Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        latestQuiz.quizTitle,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: qDark,
-                          fontWeight: FontWeight.w800,
+                        'Chuỗi ngày học!',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900,
                         ),
                       ),
-                      const SizedBox(height: 4),
+                      SizedBox(height: 2),
                       Text(
-                        '${latestQuiz.correctAnswers}/${latestQuiz.totalQuestions} correct · score $score',
-                        style: const TextStyle(fontSize: 12, color: qGray),
+                        'Học hôm nay để không mất chuỗi nhé',
+                        style: TextStyle(
+                          color: Color(0x8CFFFFFF),
+                          fontSize: 12,
+                        ),
                       ),
                     ],
+                  ),
+                ),
+                GestureDetector(
+                  onTap: () {
+                    final topics = _homeData?.topics ?? [];
+                    final id = topics.isNotEmpty
+                        ? topics.first.topicId
+                        : '1';
+                    Navigator.pushNamed(
+                        context, '/flashcard/$id');
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: _qYellow,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Text(
+                      'Học ngay',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: _qDark,
+                      ),
+                    ),
                   ),
                 ),
               ],
             ),
           ),
+          // Day dots
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: days.asMap().entries.map((e) {
+                final i    = e.key;
+                final done = i < streakDays;
+                return Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4),
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: done
+                              ? _qYellow
+                              : Colors.white.withOpacity(0.08),
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          done ? '⚡' : '?',
+                          style: TextStyle(
+                            fontSize: done ? 13 : 10,
+                            color: done
+                                ? null
+                                : const Color(0xFF666666),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        e.value,
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w600,
+                          color: done
+                              ? _qYellow
+                              : const Color(0xFF666666),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildTopicSection(List<TopicSummaryData> topics) {
+  // ── Daily goal ─────────────────────────────────────────────────────────────
+  Widget _buildDailyGoal(DashboardData dashboard) {
+    final target  = dashboard.targetDailyWords;
+    final done    = dashboard.todayStudiedWordCount;
+    final percent = target == 0
+        ? 0.0
+        : (done / target).clamp(0.0, 1.0).toDouble();
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.track_changes,
+                  size: 16, color: _qBlue),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Mục tiêu hôm nay',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: _qDark,
+                  ),
+                ),
+              ),
+              Text(
+                '$done / $target từ',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: _qBlue,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: LinearProgressIndicator(
+              value: percent,
+              minHeight: 8,
+              backgroundColor: const Color(0xFFECEEF5),
+              valueColor:
+                  const AlwaysStoppedAnimation<Color>(_qBlue),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              'Còn ${target - done} từ nữa để đạt mục tiêu hôm nay',
+              style: const TextStyle(fontSize: 11, color: _qGray),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Vocabulary progress ────────────────────────────────────────────────────
+  Widget _buildVocabProgress(ProgressSummaryData progress) {
+    final total   = progress.totalWords;
+    final learned = progress.learnedWords;
+    final notYet  = progress.notLearnedWords;
+    final inProg  = (total - learned - notYet).clamp(0, total);
+
+    final attempts =
+        progress.totalCorrectCount + progress.totalIncorrectCount;
+    final accuracy = attempts == 0
+        ? 0
+        : ((progress.totalCorrectCount / attempts) * 100).round();
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.trending_up,
+                  size: 16, color: _qBlue),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Tiến độ từ vựng',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: _qDark,
+                  ),
+                ),
+              ),
+              GestureDetector(
+                onTap: () =>
+                    Navigator.pushNamed(context, AppRoutes.profile),
+                child: const Text(
+                  'Chi tiết →',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: _qBlue,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          // Stacked bar
+          if (total > 0)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                height: 10,
+                child: Row(
+                  children: [
+                    Flexible(
+                      flex: learned,
+                      child: Container(color: _qGreen),
+                    ),
+                    Flexible(
+                      flex: inProg,
+                      child: Container(color: _qBlue),
+                    ),
+                    Flexible(
+                      flex: notYet,
+                      child: Container(
+                          color: const Color(0xFFECEEF5)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          const SizedBox(height: 10),
+          // Legend
+          Wrap(
+            spacing: 12,
+            runSpacing: 6,
+            children: [
+              _legendItem('Thành thạo', learned, _qGreen),
+              _legendItem('Đang học',   inProg,  _qBlue),
+              _legendItem('Chưa học',   notYet,  _qGray),
+            ],
+          ),
+          const SizedBox(height: 10),
+          const Divider(height: 1, color: Color(0xFFECEEF5)),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Tỉ lệ chính xác',
+                style: TextStyle(fontSize: 11, color: _qGray),
+              ),
+              Text(
+                '$accuracy%',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: _qGreen,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _legendItem(String label, int value, Color color) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(Icons.circle, size: 8, color: color),
+        const SizedBox(width: 4),
+        Text('$label: ',
+            style: const TextStyle(fontSize: 11, color: _qGray)),
+        Text('$value',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              color: color,
+            )),
+      ],
+    );
+  }
+
+  // ── Quick actions ──────────────────────────────────────────────────────────
+  Widget _buildQuickActions(DashboardData dashboard) {
     return Padding(
-      padding: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: _quickCard(
+              icon: Icons.favorite,
+              iconColor: _qRed,
+              label: 'Yêu thích',
+              sub: '${dashboard.favoriteWordCount} từ',
+              bg: const Color(0xFFFFF0F0),
+              border: const Color(0xFFFECACA),
+              onTap: () =>
+                  Navigator.pushNamed(context, AppRoutes.favorites),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: _quickCard(
+              icon: Icons.history,
+              iconColor: _qBlue,
+              label: 'Lịch sử',
+              sub: 'Phiên gần đây',
+              bg: const Color(0xFFF0F2FF),
+              border: const Color(0xFFC7CFFE),
+              onTap: () =>
+                  Navigator.pushNamed(context, AppRoutes.history),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _quickCard({
+    required IconData icon,
+    required Color iconColor,
+    required String label,
+    required String sub,
+    required Color bg,
+    required Color border,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+            horizontal: 12, vertical: 12),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: border, width: 1.5),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 15, color: iconColor),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: _qDark,
+              ),
+            ),
+            const Spacer(),
+            Text(sub,
+                style: const TextStyle(
+                    fontSize: 10, color: _qGray)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Study modes ────────────────────────────────────────────────────────────
+  Widget _buildStudyModes(List<TopicSummaryData> topics) {
+    final topicId =
+        topics.isNotEmpty ? topics.first.topicId.toString() : '1';
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Chế độ học',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w900,
+              color: _qDark,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: _studyModes.asMap().entries.map((e) {
+              final i = e.key;
+              final m = e.value;
+              return Expanded(
+                child: GestureDetector(
+                  onTap: () => Navigator.pushNamed(
+                      context, '/${m.route}/$topicId'),
+                  child: Container(
+                    margin: EdgeInsets.only(
+                        right: i < _studyModes.length - 1 ? 6 : 0),
+                    padding:
+                        const EdgeInsets.symmetric(vertical: 12),
+                    decoration: BoxDecoration(
+                      color: _modeBg[i],
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Column(
+                      children: [
+                        Text(m.emoji,
+                            style: const TextStyle(fontSize: 22)),
+                        const SizedBox(height: 6),
+                        Text(
+                          m.label,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: _modeColor[i],
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          m.sub,
+                          style: const TextStyle(
+                              fontSize: 9, color: _qGray),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Recent topics ──────────────────────────────────────────────────────────
+  Widget _buildRecentTopics(List<TopicSummaryData> topics) {
+    final shown = topics.take(3).toList();
+    if (shown.isEmpty) return const SizedBox.shrink();
+
+    final topicColors = [_qBlue, _qRed, const Color(0xFF26C6DA)];
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -421,115 +844,151 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               const Expanded(
                 child: Text(
-                  'Topics',
+                  'Học gần đây',
                   style: TextStyle(
-                    fontSize: 16,
-                    color: qDark,
+                    fontSize: 14,
                     fontWeight: FontWeight.w900,
+                    color: _qDark,
                   ),
                 ),
               ),
-              TextButton(
-                onPressed: () => Navigator.pushNamed(context, AppRoutes.topics),
-                child: const Text(
-                  'See all',
-                  style: TextStyle(fontWeight: FontWeight.w800),
+              GestureDetector(
+                onTap: () =>
+                    Navigator.pushNamed(context, AppRoutes.topics),
+                child: const Row(
+                  children: [
+                    Text(
+                      'Xem tất cả',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: _qBlue,
+                      ),
+                    ),
+                    Icon(Icons.chevron_right,
+                        size: 14, color: _qBlue),
+                  ],
                 ),
               ),
             ],
           ),
           const SizedBox(height: 12),
-          ...topics.map((topic) {
-            final route = '/topics/${topic.topicId}';
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: GestureDetector(
-                onTap: () => Navigator.pushNamed(context, route),
-                child: Container(
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(22),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 52,
-                        height: 52,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF0F2FF),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: const Icon(
-                          Icons.menu_book_outlined,
-                          color: qBlue,
-                        ),
+          ...shown.asMap().entries.map((e) {
+            final i     = e.key;
+            final topic = e.value;
+            final color = topicColors[i % topicColors.length];
+            final pct   = (topic.completionRate / 100)
+                .clamp(0.0, 1.0)
+                .toDouble();
+
+            return GestureDetector(
+              onTap: () => Navigator.pushNamed(
+                  context, '/topics/${topic.topicId}'),
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x102E3856),
+                      blurRadius: 6,
+                      offset: Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  children: [
+                    // Color top bar
+                    Container(
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: color,
+                        borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(18)),
                       ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              topic.topicName,
-                              style: const TextStyle(
-                                fontSize: 15,
-                                color: qDark,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '${topic.wordCount} words · ${topic.learnedWords} learned',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: qGray,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(999),
-                              child: LinearProgressIndicator(
-                                minHeight: 6,
-                                value: (topic.completionRate / 100)
-                                    .clamp(0.0, 1.0)
-                                    .toDouble(),
-                                backgroundColor: const Color(0xFFECEEF5),
-                                valueColor: const AlwaysStoppedAnimation<Color>(
-                                  qBlue,
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      topic.topicName,
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w800,
+                                        color: _qDark,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      '${topic.wordCount} thuật ngữ · ${topic.learnedWords} đã học',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: _qGray,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Column(
-                        children: [
-                          ElevatedButton(
-                            onPressed: topic.wordCount == 0
-                                ? null
-                                : () => Navigator.pushNamed(
+                              // Play button
+                              GestureDetector(
+                                onTap: () => Navigator.pushNamed(
                                     context,
-                                    '/flashcard/${topic.topicId}',
+                                    '/flashcard/${topic.topicId}'),
+                                child: Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    color: color.withOpacity(0.1),
+                                    shape: BoxShape.circle,
                                   ),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: qBlue,
-                              foregroundColor: Colors.white,
-                              elevation: 0,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
+                                  child: Icon(Icons.play_arrow,
+                                      size: 18, color: color),
+                                ),
                               ),
-                            ),
-                            child: const Text(
-                              'Study',
-                              style: TextStyle(fontWeight: FontWeight.w800),
-                            ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ClipRRect(
+                                  borderRadius:
+                                      BorderRadius.circular(99),
+                                  child: LinearProgressIndicator(
+                                    value: pct,
+                                    minHeight: 5,
+                                    backgroundColor:
+                                        const Color(0xFFECEEF5),
+                                    valueColor:
+                                        AlwaysStoppedAnimation<Color>(
+                                            color),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                '${(pct * 100).round()}%',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: _qGray,
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             );
@@ -539,117 +998,81 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _headerButton({required IconData icon, required VoidCallback onTap}) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 42,
-        height: 42,
-        decoration: BoxDecoration(
-          color: Colors.white.withValues(alpha: 0.14),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Icon(icon, color: Colors.white),
-      ),
-    );
-  }
+  // ── Latest quiz ────────────────────────────────────────────────────────────
+  Widget _buildLatestQuiz(LatestQuizResultData quiz) {
+    final score = quiz.score?.toStringAsFixed(1) ?? '--';
 
-  Widget _metricCard({
-    required String title,
-    required String value,
-    required String subtitle,
-    required Color color,
-  }) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFFF8F9FE),
+        color: Colors.white,
         borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            style: const TextStyle(
-              fontSize: 12,
-              color: qGray,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            value,
+          const Text(
+            'Bài kiểm tra gần nhất',
             style: TextStyle(
-              fontSize: 24,
-              color: color,
+              fontSize: 14,
               fontWeight: FontWeight.w900,
+              color: _qDark,
             ),
           ),
-          const SizedBox(height: 4),
-          Text(subtitle, style: const TextStyle(fontSize: 11, color: qGray)),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8F9FE),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF6D8),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(Icons.fact_check_outlined,
+                      color: _qYellow),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        quiz.quizTitle,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          color: _qDark,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${quiz.correctAnswers}/${quiz.totalQuestions} đúng · điểm $score',
+                        style: const TextStyle(
+                            fontSize: 12, color: _qGray),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _actionCard({
-    required String title,
-    required String subtitle,
-    required Color color,
-    required Color background,
-    required IconData icon,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        margin: const EdgeInsets.only(top: 16),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: color),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      color: qDark,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: const TextStyle(fontSize: 11, color: qGray),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
+  // ── Error state ────────────────────────────────────────────────────────────
   Widget _buildErrorState(Object? error) {
-    final apiError = error is ApiException ? error : null;
+    final apiError       = error is ApiException ? error : null;
     final isUnauthorized = apiError?.isUnauthorized ?? false;
-    final title = isUnauthorized
-        ? 'Session expired'
-        : 'Unable to load home data';
-    final message = isUnauthorized
-        ? 'Your login session is no longer valid. Sign in again to reload the latest dashboard data.'
-        : _homeErrorMessage(apiError);
-    final buttonLabel = isUnauthorized ? 'Log in again' : 'Try again';
 
     return Center(
       child: Padding(
@@ -658,56 +1081,63 @@ class _HomeScreenState extends State<HomeScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 86,
-              height: 86,
+              width: 80,
+              height: 80,
               decoration: BoxDecoration(
                 color: const Color(0xFFF0F2FF),
-                borderRadius: BorderRadius.circular(28),
+                borderRadius: BorderRadius.circular(24),
               ),
-              child: const Icon(
-                Icons.cloud_off_outlined,
-                size: 38,
-                color: qBlue,
-              ),
+              child: const Icon(Icons.cloud_off_outlined,
+                  size: 36, color: _qBlue),
             ),
             const SizedBox(height: 16),
             Text(
-              title,
-              style: TextStyle(
-                fontSize: 22,
+              isUnauthorized
+                  ? 'Phiên đăng nhập hết hạn'
+                  : 'Không tải được dữ liệu',
+              style: const TextStyle(
+                fontSize: 20,
                 fontWeight: FontWeight.w900,
-                color: qDark,
+                color: _qDark,
               ),
             ),
             const SizedBox(height: 8),
             Text(
-              message,
+              isUnauthorized
+                  ? 'Vui lòng đăng nhập lại để tiếp tục.'
+                  : 'Kiểm tra kết nối mạng và thử lại.',
               textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 13, color: qGray, height: 1.5),
+              style: const TextStyle(
+                  fontSize: 13, color: _qGray, height: 1.5),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 20),
             ElevatedButton(
               onPressed: () async {
                 if (isUnauthorized) {
-                  await _returnToLogin();
+                  await context.read<AuthProvider>().logout();
+                  if (!mounted) return;
+                  Navigator.pushNamedAndRemoveUntil(
+                    context,
+                    AppRoutes.login,
+                    (r) => false,
+                  );
                   return;
                 }
-
                 setState(() {
-                  _homeFuture = _studyApiService.fetchHomeOverview();
+                  _homeFuture =
+                      _studyApiService.fetchHomeOverview();
                 });
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor: qBlue,
+                backgroundColor: _qBlue,
                 foregroundColor: Colors.white,
                 minimumSize: const Size(160, 48),
                 elevation: 0,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
+                    borderRadius: BorderRadius.circular(14)),
               ),
               child: Text(
-                buttonLabel,
+                isUnauthorized ? 'Đăng nhập lại' : 'Thử lại',
                 style: const TextStyle(fontWeight: FontWeight.w800),
               ),
             ),
@@ -717,80 +1147,49 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  // ── Sync event handler ─────────────────────────────────────────────────────
   void _handleSyncEvent() {
-    final currentData = _homeData;
-    if (!mounted || currentData == null) {
-      return;
-    }
+    final d = _homeData;
+    if (!mounted || d == null) return;
 
     final event = _studySyncService.events.value;
-    HomeOverviewData? updatedData;
+    HomeOverviewData? updated;
 
     if (event.type == StudySyncEventType.favoriteChanged) {
-      final nextCount = _safeCount(
-        currentData.dashboard.favoriteWordCount + event.favoriteDelta,
-      );
-      updatedData = currentData.copyWith(
-        dashboard: currentData.dashboard.copyWith(favoriteWordCount: nextCount),
+      final next = (d.dashboard.favoriteWordCount +
+              event.favoriteDelta)
+          .clamp(0, double.maxFinite)
+          .toInt();
+      updated = d.copyWith(
+        dashboard:
+            d.dashboard.copyWith(favoriteWordCount: next),
       );
     } else if (event.type == StudySyncEventType.profileUpdated &&
         event.user != null) {
-      updatedData = currentData.copyWith(
+      updated = d.copyWith(
         currentUser: event.user,
-        dashboard: currentData.dashboard.copyWith(
+        dashboard: d.dashboard.copyWith(
           targetDailyWords: event.user!.targetDailyWords,
         ),
       );
     }
 
-    if (updatedData == null) {
-      return;
-    }
-
+    if (updated == null) return;
     setState(() {
-      _homeData = updatedData;
-      _homeFuture = Future<HomeOverviewData>.value(updatedData);
+      _homeData   = updated;
+      _homeFuture = Future.value(updated);
     });
   }
+}
 
-  int _safeCount(int value) => value < 0 ? 0 : value;
+// ── Helper models ──────────────────────────────────────────────────────────────
+class _ModeItem {
+  final String emoji, label, sub, route;
+  const _ModeItem(this.emoji, this.label, this.sub, this.route);
+}
 
-  String _homeErrorMessage(ApiException? error) {
-    if (error == null) {
-      return 'The app could not fetch your dashboard from the API right now. Pull to refresh or try again.';
-    }
-
-    final message = error.message.trim();
-    if (message.isEmpty ||
-        message.startsWith('Request failed with status code')) {
-      return 'The app could not fetch your dashboard from the API right now. Pull to refresh or try again.';
-    }
-
-    return message;
-  }
-
-  Future<void> _returnToLogin() async {
-    await context.read<AuthProvider>().logout();
-    if (!mounted) {
-      return;
-    }
-
-    Navigator.pushNamedAndRemoveUntil(
-      context,
-      AppRoutes.login,
-      (route) => false,
-    );
-  }
-
-  String _initials(String value) {
-    final parts = value.trim().split(RegExp(r'\s+'));
-    if (parts.isEmpty) {
-      return 'U';
-    }
-    if (parts.length == 1) {
-      return parts.first.substring(0, 1).toUpperCase();
-    }
-    return '${parts.first.substring(0, 1)}${parts.last.substring(0, 1)}'
-        .toUpperCase();
-  }
+class _NotifItem {
+  final String emoji, text, time;
+  final bool unread;
+  const _NotifItem(this.emoji, this.text, this.time, this.unread);
 }
